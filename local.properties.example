@@ -1,0 +1,18 @@
+# Vasfront (alfa) 1.3 — Külső kulcs- és aláíró konfigurációs sablon (0 Ft / Forráskódon kívül!)
+# Másold `local.properties` névre helyi buildhez, vagy töltsd fel GitHub Secrets-be.
+# SOHA ne tölts fel valódi kulcsot vagy keystore jelszót GitHubra!
+
+# Android Release Keystore (Play Áruház + Obtainium aláírás)
+vasfront.keystore.file=[TÖLTENDŐ]
+vasfront.keystore.password=[TÖLTENDŐ]
+vasfront.key.alias=[TÖLTENDŐ]
+vasfront.key.password=[TÖLTENDŐ]
+
+# Google AdMob (alapértelmezett: Google hivatalos teszt ID-k)
+vasfront.admob.appId=ca-app-pub-3940256099942544~3347511713
+vasfront.admob.rewardedUnitId=ca-app-pub-3940256099942544/5224354917
+
+# Lemon Squeezy MoR (opcionális webes kozmetikai csomag pénztár URL)
+vasfront.lemonsqueezy.checkoutUrl=[TÖLTENDŐ]
+
+# Megjegyzés: Firebase Spark URL-t a `app/src/main/assets/vasfront-config.json` fájlban lehet megadni (`[TÖLTENDŐ]`).
