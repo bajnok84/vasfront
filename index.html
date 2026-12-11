@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Vasfront</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230A0E14'/%3E%3Cpath d='M16 4l10 6v12l-10 6-10-6V10z' fill='%23121822' stroke='%2300E5FF' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='4' fill='%2376FF03'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./css/hud.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/three.module.min.js",
+        "three/addons/": "./vendor/three/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- FPS Armored Gunner Optics Overlay -->
+  <div id="fps-overlay">
+    <div class="fps-vignette"></div>
+    <div class="fps-bracket tl"></div>
+    <div class="fps-bracket tr"></div>
+    <div class="fps-bracket bl"></div>
+    <div class="fps-bracket br"></div>
+    <div id="fps-compass" aria-hidden="true">
+      <div class="fps-compass-viewport">
+        <div id="fps-compass-tape" class="fps-compass-tape"></div>
+        <div class="fps-compass-caret"></div>
+      </div>
+      <div class="fps-compass-readout">
+        <span id="fps-compass-cardinal">N</span>
+        <span id="fps-compass-deg">000°</span>
+      </div>
+    </div>
+    <div id="fps-status-panel">
+      <span><strong id="fps-wpn-val">Nehéz tank</strong></span>
+      <span><span data-i18n="fps_hp">ÁLLAPOT</span>: <strong id="fps-hp-val">460/460</strong></span>
+      <span><span data-i18n="fps_speed">SEB.</span>: <strong id="fps-spd-val">0 km/h</strong></span>
+      <span style="color:var(--uv-green)" data-i18n="fps_ai_guard">SEREG AI: VÉDEKEZIK &amp; HARCOL</span>
+    </div>
+    <svg id="fps-crosshair" viewBox="0 0 120 120">
+      <circle cx="60" cy="60" r="34" fill="none" stroke="rgba(0,229,255,0.65)" stroke-width="1.4" stroke-dasharray="14 8" />
+      <path d="M22 46 L22 36 L32 36 M98 46 L98 36 L88 36 M22 74 L22 84 L32 84 M98 74 L98 84 L88 84" fill="none" stroke="#00E5FF" stroke-width="1.6" />
+      <line x1="60" y1="12" x2="60" y2="42" stroke="#76FF03" stroke-width="1.8" />
+      <line x1="60" y1="78" x2="60" y2="108" stroke="#76FF03" stroke-width="1.8" />
+      <line x1="12" y1="60" x2="42" y2="60" stroke="#76FF03" stroke-width="1.8" />
+      <line x1="78" y1="60" x2="108" y2="60" stroke="#76FF03" stroke-width="1.8" />
+      <line x1="52" y1="72" x2="68" y2="72" stroke="rgba(118,255,3,0.75)" stroke-width="1.2" />
+      <line x1="55" y1="80" x2="65" y2="80" stroke="rgba(118,255,3,0.55)" stroke-width="1.2" />
+      <circle cx="60" cy="60" r="2.4" fill="#FF3B30" />
+    </svg>
+    <div id="fps-move-stick" class="fps-stick-zone"><div class="stick-knob"></div></div>
+    <div id="fps-aim-stick" class="fps-stick-zone"><div class="stick-knob"></div></div>
+    <button id="fps-fire-btn" data-i18n="fps_fire">TŰZ!</button>
+    <div id="weapon-card" class="hud-interactive">
+      <div class="weapon-card-hdr">
+        <span id="weapon-card-name">M41A1 VASFRONT</span>
+        <span id="weapon-card-ammo">38/40</span>
+      </div>
+      <div class="weapon-card-bar"><div id="weapon-card-fill"></div></div>
+    </div>
+    <div id="fps-dive-visor" aria-hidden="true">
+      <div class="dive-grid"></div>
+      <svg class="dive-arcs" viewBox="0 0 800 450" preserveAspectRatio="xMidYMid slice">
+        <path d="M 135 28 L 285 28 L 315 44 L 485 44 L 515 28 L 665 28" fill="none" stroke="#76FF03" stroke-width="1.4" opacity="0.58"/>
+        <circle cx="400" cy="225" r="148" fill="none" stroke="#76FF03" stroke-width="1.4" stroke-dasharray="10 6 28 6" opacity="0.72"/>
+        <circle cx="400" cy="225" r="184" fill="none" stroke="#39FF14" stroke-width="1.2" stroke-dasharray="90 52 90 52" opacity="0.54"/>
+        <path d="M 192 98 A 244 244 0 0 0 192 352" fill="none" stroke="#76FF03" stroke-width="1.2" opacity="0.45"/>
+        <path d="M 183 114 A 256 256 0 0 0 183 336" fill="none" stroke="#76FF03" stroke-width="5.5" stroke-dasharray="9 3.5" opacity="0.92"/>
+        <path d="M 608 98 A 244 244 0 0 1 608 352" fill="none" stroke="#76FF03" stroke-width="1.2" opacity="0.45"/>
+        <path d="M 617 114 A 256 256 0 0 1 617 336" fill="none" stroke="#76FF03" stroke-width="5.5" stroke-dasharray="9 3.5" opacity="0.92"/>
+        <path d="M 332 396 Q 400 376 468 396" fill="none" stroke="#76FF03" stroke-width="6" stroke-dasharray="8 4" opacity="0.90"/>
+        <polygon points="400,26 393,40 407,40" fill="#76FF03"/>
+        <line x1="262" y1="225" x2="328" y2="225" stroke="#76FF03" stroke-width="1.8"/>
+        <line x1="472" y1="225" x2="538" y2="225" stroke="#76FF03" stroke-width="1.8"/>
+        <line x1="400" y1="122" x2="400" y2="168" stroke="#76FF03" stroke-width="1.8"/>
+        <line x1="400" y1="282" x2="400" y2="328" stroke="#76FF03" stroke-width="1.8"/>
+        <path d="M 356 205 L 356 193 L 368 193 M 444 205 L 444 193 L 432 193 M 356 245 L 356 257 L 368 257 M 444 245 L 444 257 L 432 257" fill="none" stroke="#76FF03" stroke-width="1.6" opacity="0.9"/>
+      </svg>
+      <div class="dive-readout-left"><span id="dive-pct">100%</span><small>NEURAL LINK</small></div>
+      <div class="dive-readout-right"><span data-i18n="dive_engaging">BEVETÉSI UGRÁS // FPS</span><small>SYNC LOCK</small></div>
+    </div>
+  </div>
+  <div id="mission-banner" aria-live="polite">
+    <div class="mission-banner-hex"></div>
+    <span id="mission-banner-text" data-i18n="mission_complete">KÜLDETÉS TELJESÍTVE</span>
+  </div>
+
+  <!-- Main AIn Tactical Command HUD -->
+  <div id="hud-root">
+    <header id="top-bar" class="hud-interactive">
+      <div class="top-group">
+        <div class="brand-pill">
+          <span id="hud-badge-slot"></span>
+          <span data-i18n="app_title">VASFRONT</span>
+          <span id="brand-ver" class="brand-ver">v4.0</span>
+        </div>
+        <div class="stat-chip credits"><span>◈</span><span id="hud-credits">1350 CR</span></div>
+        <div id="hud-power-chip" class="stat-chip power-ok"><span>⚡</span><span id="hud-power">95/0</span></div>
+        <div class="stat-chip fps-chip" id="hud-rank-chip">R1 • 0 XP</div>
+        <div class="stat-chip fps-chip" id="hud-fps">60 FPS</div>
+        <div class="stat-chip mode-chip" id="mode-badge" data-i18n="mode_rts">RTS</div>
+      </div>
+
+      <div id="top-extra-chips" class="top-group"></div>
+
+      <div class="top-group top-actions">
+        <button id="btn-env-cycle" class="hud-btn">Éjszaka • Eső</button>
+        <button id="btn-campaign" class="hud-btn gold" data-i18n="btn_campaign">Hadjárat</button>
+        <button id="btn-command" class="hud-btn" data-i18n="btn_command">Parancs</button>
+        <button id="btn-multiplayer" class="hud-btn" data-i18n="btn_multiplayer">Online</button>
+        <button id="btn-tournaments" class="hud-btn gold" data-i18n="btn_tournaments">Kihívás</button>
+        <button id="btn-workshop" class="hud-btn" data-i18n="btn_workshop">Műhely</button>
+        <button id="btn-skirmish" class="hud-btn green" data-i18n="btn_skirmish">Csata</button>
+        <button id="btn-settings" class="hud-btn" data-i18n="btn_settings">Opciók</button>
+        <button id="btn-lang" class="hud-btn">HU</button>
+      </div>
+    </header>
+
+    <main id="mid-layer">
+      <div id="event-feed"></div>
+
+      <div id="right-command-column">
+        <div id="radar-wrap" class="hud-interactive">
+          <div class="radar-stage">
+            <div id="radar-power-bar"><div id="radar-power-fill"></div></div>
+            <canvas id="radar-canvas" width="142" height="142"></canvas>
+          </div>
+          <div class="radar-caption">
+            <span data-i18n="radar_label">TAKTIKAI RADAR</span>
+            <span id="radar-timer">00:00</span>
+          </div>
+        </div>
+
+        <aside id="rts-sidebar" class="hud-interactive">
+          <div class="sidebar-tabs">
+            <button id="tab-buildings" class="hud-btn active" data-i18n="tab_buildings">Épületek</button>
+            <button id="tab-units" class="hud-btn" data-i18n="tab_units">Egységek</button>
+          </div>
+          <div id="build-grid" class="build-grid"></div>
+          <div class="sidebar-section-label" data-i18n="tab_tactical">Taktikai Rendszerek</div>
+          <div id="special-abilities" class="special-abilities"></div>
+        </aside>
+      </div>
+    </main>
+
+    <footer id="bottom-bar">
+      <div id="command-dock" class="hud-interactive">
+        <div class="selection-summary">
+          <div id="sel-title" class="sel-title" data-i18n="sel_none">Nincs kijelölve</div>
+          <div id="sel-sub" class="sel-sub" data-i18n="sel_hint">Koppints egységre vagy a térképre</div>
+        </div>
+        <button id="btn-select-all" class="hud-btn">ALL</button>
+        <button id="btn-toggle-fps" data-i18n="enter_fps">BEÜLÉS (FPS)</button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Modal Host -->
+  <div id="modal-backdrop">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div id="modal-title" class="modal-title">VASFRONT</div>
+        <button id="modal-close" class="hud-btn danger" data-i18n="close">Bezárás</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
