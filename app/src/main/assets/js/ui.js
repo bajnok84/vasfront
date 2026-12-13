@@ -565,7 +565,7 @@ export class HudController {
         <div class="panel-block">
           <div class="v-item-desc">${t('settings_quality')}</div>
           <div class="option-row">
-            ${['low', 'medium', 'ultra'].map((k) => `<button class="hud-btn ${q === k ? 'active' : ''}" data-qual="${k}">${t('quality_' + k)}</button>`).join('')}
+            ${['low', 'medium', 'high'].map((k) => `<button class="hud-btn ${q === k ? 'active' : ''}" data-qual="${k}">${t('quality_' + k)}</button>`).join('')}
           </div>
           <div class="v-item-desc">${t('settings_audio')}</div>
           <div class="option-row">

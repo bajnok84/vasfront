@@ -3051,8 +3051,14 @@ export function createContactShadowTexture() {
 // 24. v4.0 Real-Time Planar Reflection Wet Puddle ShaderMaterial
 // ---------------------------------------------------------------------------
 
-export function createWetPuddleOverlayMaterial(reflectTexture, reflectMatrix) {
+export function createWetPuddleOverlayMaterial(reflectTexture, reflectMatrix, environmentTexture) {
   return new THREE.ShaderMaterial({
+    defines: {
+      ENVMAP_TYPE_CUBE_UV: '',
+      CUBEUV_MAX_MIP: '8.0',
+      CUBEUV_TEXEL_WIDTH: '0.0013020833333333334',
+      CUBEUV_TEXEL_HEIGHT: '0.0009765625'
+    },
     transparent: true,
     depthWrite: false,
     polygonOffset: true,
@@ -3060,6 +3066,8 @@ export function createWetPuddleOverlayMaterial(reflectTexture, reflectMatrix) {
     polygonOffsetUnits: -1,
     uniforms: {
       tReflect: { value: reflectTexture || null },
+      uEnvironment: { value: environmentTexture || null },
+      uReflectTexel: { value: new THREE.Vector2(1 / 512, 1 / 256) },
       uReflectMatrix: { value: reflectMatrix ? reflectMatrix.clone() : new THREE.Matrix4() },
       uTime: { value: 0.0 },
       uWetness: { value: 1.0 },
@@ -3079,7 +3087,11 @@ export function createWetPuddleOverlayMaterial(reflectTexture, reflectMatrix) {
       }
     `,
     fragmentShader: `
+      #include <cube_uv_reflection_fragment>
+
       uniform sampler2D tReflect;
+      uniform sampler2D uEnvironment;
+      uniform vec2 uReflectTexel;
       uniform float uTime;
       uniform float uWetness;
       uniform float uReflectEnabled;
@@ -3173,11 +3185,11 @@ export function createWetPuddleOverlayMaterial(reflectTexture, reflectMatrix) {
         float ndv = max(dot(N, V), 0.001);
         float fresnel = mix(0.16, 0.95, pow(max(1.0 - ndv, 0.0001), 2.35));
 
-        vec3 reflCol = vec3(0.018, 0.032, 0.052);
+        vec3 reflCol = textureCubeUV(uEnvironment, reflect(-V, N), 0.18).rgb;
         if (uReflectEnabled > 0.5 && vReflCoord.w > 0.001) {
           vec2 projUv = clamp(vReflCoord.xy / vReflCoord.w + rip, vec2(0.004), vec2(0.996));
           // Tight sub-texel filter keeps explosions, headlights, coils & sky reflections razor-sharp
-          vec2 texel = vec2(1.0 / 512.0, 1.0 / 256.0) * (0.45 + ndv * 0.55);
+          vec2 texel = uReflectTexel * (0.45 + ndv * 0.55);
           vec3 c0 = texture2D(tReflect, projUv).rgb;
           vec3 c1 = texture2D(tReflect, clamp(projUv + vec2(texel.x, 0.0), 0.004, 0.996)).rgb;
           vec3 c2 = texture2D(tReflect, clamp(projUv - vec2(texel.x, 0.0), 0.004, 0.996)).rgb;

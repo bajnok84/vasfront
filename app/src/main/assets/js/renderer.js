@@ -18,17 +18,23 @@ const _REFLECT_BIAS = new THREE.Matrix4().set(
 export class VasfrontRenderer {
   constructor(canvas) {
     this.canvas = canvas;
-    this.quality = localStorage.getItem('vasfront_quality') || 'medium';
+    const savedQuality = localStorage.getItem('vasfront_quality') || 'medium';
+    this.quality = savedQuality === 'ultra' ? 'high' : savedQuality;
     if (!QUALITY_PRESETS[this.quality]) this.quality = 'medium';
     this.timeOfDay = 'night';
     this.weather = 'rain';
     this.shakeAmount = 0;
     this.impactPulse = 0;
+    this._frameCount = 0;
+    this._fpsSampleStart = null;
+    this._fpsSampleFrames = 0;
+    this._fpsBelowTargetMs = 0;
+    this._fpsGuardActive = false;
     this.sunDir = new THREE.Vector3(0.4, 0.45, -0.7).normalize();
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: this.quality !== 'low',
+      antialias: false,
       powerPreference: 'high-performance',
       stencil: false
     });
@@ -37,6 +43,7 @@ export class VasfrontRenderer {
     this.renderer.toneMappingExposure = 1.12;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.localClippingEnabled = false;
 
@@ -109,7 +116,10 @@ export class VasfrontRenderer {
     this.composer.addPass(this.renderPass);
 
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      new THREE.Vector2(
+        window.innerWidth * (this.quality === 'medium' ? 0.5 : 1),
+        window.innerHeight * (this.quality === 'medium' ? 0.5 : 1)
+      ),
       0.48,
       0.40,
       0.86
@@ -162,6 +172,7 @@ export class VasfrontRenderer {
     this.reflectionPlaneY = planeY;
     this.reflectClipPlane.set(new THREE.Vector3(0, 1, 0), -(planeY - 0.05));
     this.reflectionSurfaces.push({ mesh, material });
+    this._syncReflectionSurfaces();
   }
 
   registerNoReflect(obj) {
@@ -431,14 +442,17 @@ export class VasfrontRenderer {
   }
 
   setQuality(qualityKey) {
-    const q = QUALITY_PRESETS[qualityKey] || QUALITY_PRESETS.medium;
-    this.quality = qualityKey in QUALITY_PRESETS ? qualityKey : 'medium';
+    const normalizedQuality = qualityKey === 'ultra' ? 'high' : qualityKey;
+    this.quality = normalizedQuality in QUALITY_PRESETS ? normalizedQuality : 'medium';
+    const q = QUALITY_PRESETS[this.quality];
     localStorage.setItem('vasfront_quality', this.quality);
 
-    const dpr = Math.min(window.devicePixelRatio || 1, q.pixelRatio);
+    const dpr = this._fpsGuardActive ? 0.95 : Math.min(window.devicePixelRatio || 1, q.pixelRatio);
     this.renderer.setPixelRatio(dpr);
     this.composer.setPixelRatio(dpr);
     this.renderer.shadowMap.enabled = q.shadows;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.type = q.shadowType === 'basic' ? THREE.BasicShadowMap : THREE.PCFShadowMap;
     this.sunLight.castShadow = q.shadows;
     if (this.sunLight.shadow.mapSize.width !== q.shadowSize) {
       this.sunLight.shadow.mapSize.set(q.shadowSize, q.shadowSize);
@@ -450,12 +464,24 @@ export class VasfrontRenderer {
     this.bloomPass.enabled = q.bloom;
     this.gradePass.enabled = q.bloom;
     this.rainLines.geometry.setDrawRange(0, q.rainCount * 2);
-    for (const s of this.reflectionSurfaces) {
-      if (s.material?.uniforms?.uReflectEnabled) {
-        s.material.uniforms.uReflectEnabled.value = q.planarReflections ? 1.0 : 0.0;
-      }
+    const reflectionWidth = this.quality === 'high' ? 256 : 512;
+    const reflectionHeight = this.quality === 'high' ? 128 : 256;
+    if (this.reflectionRT.width !== reflectionWidth || this.reflectionRT.height !== reflectionHeight) {
+      this.reflectionRT.setSize(reflectionWidth, reflectionHeight);
     }
+    this._syncReflectionSurfaces();
     this.resize(window.innerWidth, window.innerHeight);
+  }
+
+  _syncReflectionSurfaces() {
+    const reflectionsEnabled = QUALITY_PRESETS[this.quality]?.planarReflections && !this._fpsGuardActive;
+    const texelSize = new THREE.Vector2(1 / this.reflectionRT.width, 1 / this.reflectionRT.height);
+    for (const s of this.reflectionSurfaces) {
+      const uniforms = s.material?.uniforms;
+      if (uniforms?.uReflectEnabled) uniforms.uReflectEnabled.value = reflectionsEnabled ? 1.0 : 0.0;
+      if (uniforms?.uEnvironment) uniforms.uEnvironment.value = this.scene.environment;
+      if (uniforms?.uReflectTexel) uniforms.uReflectTexel.value.copy(texelSize);
+    }
   }
 
   setEnvironment(timeOfDay, weather) {
@@ -471,6 +497,7 @@ export class VasfrontRenderer {
       this.envRT = targetEnv;
       this.scene.environment = targetEnv.texture;
     }
+    this._syncReflectionSurfaces();
 
     const elevRad = THREE.MathUtils.degToRad(tp.sunElevation);
     const azimRad = THREE.MathUtils.degToRad(this.timeOfDay === 'dusk' ? 38 : 35);
@@ -573,7 +600,8 @@ export class VasfrontRenderer {
     this.reflectCamera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
     this.composer.setSize(w, h);
-    this.bloomPass.resolution.set(w, h);
+    const bloomScale = this.quality === 'medium' ? 0.5 : 1;
+    this.bloomPass.resolution.set(w * bloomScale, h * bloomScale);
   }
 
   update(dt, elapsed) {
@@ -660,7 +688,7 @@ export class VasfrontRenderer {
 
   _renderPlanarReflection() {
     const q = QUALITY_PRESETS[this.quality] || QUALITY_PRESETS.medium;
-    if (!q.planarReflections || this.reflectionSurfaces.length === 0) {
+    if (!q.planarReflections || this._fpsGuardActive || this.reflectionSurfaces.length === 0) {
       for (const s of this.reflectionSurfaces) {
         if (s.material?.uniforms?.uReflectEnabled) {
           s.material.uniforms.uReflectEnabled.value = 0.0;
@@ -668,6 +696,7 @@ export class VasfrontRenderer {
       }
       return;
     }
+    if (this._frameCount % 3 !== 1) return;
 
     const py = this.reflectionPlaneY;
     if (this.camera.position.y <= py + 0.15) return;
@@ -737,6 +766,10 @@ export class VasfrontRenderer {
   }
 
   render() {
+    this._frameCount++;
+    this._updateFpsGuard(performance.now());
+    this.renderer.shadowMap.needsUpdate = this.renderer.shadowMap.enabled && this._frameCount % 2 === 1;
+
     if (!this._rainLensSteppedInUpdate && this.gradePass?.uniforms?.uRainLens) {
       this.rainLensCurrent += (this.rainLensTarget - this.rainLensCurrent) * 0.25;
       if (Math.abs(this.rainLensTarget - this.rainLensCurrent) < 0.0015) {
@@ -747,10 +780,33 @@ export class VasfrontRenderer {
     this._rainLensSteppedInUpdate = false;
 
     this._renderPlanarReflection();
-    if (this.bloomPass.enabled || this.gradePass.enabled) {
+    if (this.quality !== 'low') {
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.camera);
+    }
+  }
+
+  _updateFpsGuard(now) {
+    if (this._fpsGuardActive) return;
+    if (this._fpsSampleStart === null) this._fpsSampleStart = now;
+    this._fpsSampleFrames++;
+
+    const sampleDuration = now - this._fpsSampleStart;
+    if (sampleDuration < 1000) return;
+
+    const averageFps = this._fpsSampleFrames * 1000 / sampleDuration;
+    this._fpsBelowTargetMs = averageFps < 38 ? this._fpsBelowTargetMs + sampleDuration : 0;
+    this._fpsSampleStart = now;
+    this._fpsSampleFrames = 0;
+
+    if (this._fpsBelowTargetMs >= 3000) {
+      this._fpsGuardActive = true;
+      const reducedPixelRatio = Math.min(0.95, this.renderer.getPixelRatio());
+      this.renderer.setPixelRatio(reducedPixelRatio);
+      this.composer.setPixelRatio(reducedPixelRatio);
+      this.resize(window.innerWidth, window.innerHeight);
+      this._syncReflectionSurfaces();
     }
   }
 }

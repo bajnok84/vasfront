@@ -1,5 +1,5 @@
-// Vasfront 4.0 — Core Game Configuration & Constants
-export const VASFRONT_VERSION = '4.0';
+// Vasfront 4.1 — Core Game Configuration & Constants
+export const VASFRONT_VERSION = '4.1';
 export const FAIL_FAST_TIMEOUT_MS = 8000;
 export const MATCHMAKING_TIMEOUT_MS = 10000;
 export const WORLD_SIZE = 200;
@@ -212,9 +212,9 @@ export const UNITS = {
 };
 
 export const QUALITY_PRESETS = {
-  low: { pixelRatio: 0.85, shadowSize: 512, shadows: false, bloom: false, rainCount: 220, planarReflections: false },
-  medium: { pixelRatio: 1.15, shadowSize: 1024, shadows: true, bloom: true, rainCount: 680, planarReflections: true },
-  ultra: { pixelRatio: 1.6, shadowSize: 2048, shadows: true, bloom: true, rainCount: 1100, planarReflections: true }
+  low: { pixelRatio: 0.85, shadowSize: 512, shadowType: 'basic', shadows: true, bloom: false, rainCount: 220, planarReflections: false },
+  medium: { pixelRatio: 1.15, shadowSize: 512, shadowType: 'pcf', shadows: true, bloom: true, rainCount: 680, planarReflections: false },
+  high: { pixelRatio: 1.4, shadowSize: 1024, shadowType: 'pcf', shadows: true, bloom: true, rainCount: 1100, planarReflections: true }
 };
 
 export const TIME_PRESETS = {
