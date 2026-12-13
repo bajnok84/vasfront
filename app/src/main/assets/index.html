@@ -55,6 +55,38 @@
     <div id="fps-move-stick" class="fps-stick-zone"><div class="stick-knob"></div></div>
     <div id="fps-aim-stick" class="fps-stick-zone"><div class="stick-knob"></div></div>
     <button id="fps-fire-btn" data-i18n="fps_fire">TŰZ!</button>
+    <div id="weapon-card" class="hud-interactive">
+      <div class="weapon-card-hdr">
+        <span id="weapon-card-name">M41A1 VASFRONT</span>
+        <span id="weapon-card-ammo">38/40</span>
+      </div>
+      <div class="weapon-card-bar"><div id="weapon-card-fill"></div></div>
+    </div>
+    <div id="fps-dive-visor" aria-hidden="true">
+      <div class="dive-grid"></div>
+      <svg class="dive-arcs" viewBox="0 0 800 450" preserveAspectRatio="xMidYMid slice">
+        <path d="M 135 28 L 285 28 L 315 44 L 485 44 L 515 28 L 665 28" fill="none" stroke="#76FF03" stroke-width="1.4" opacity="0.58"/>
+        <circle cx="400" cy="225" r="148" fill="none" stroke="#76FF03" stroke-width="1.4" stroke-dasharray="10 6 28 6" opacity="0.72"/>
+        <circle cx="400" cy="225" r="184" fill="none" stroke="#39FF14" stroke-width="1.2" stroke-dasharray="90 52 90 52" opacity="0.54"/>
+        <path d="M 192 98 A 244 244 0 0 0 192 352" fill="none" stroke="#76FF03" stroke-width="1.2" opacity="0.45"/>
+        <path d="M 183 114 A 256 256 0 0 0 183 336" fill="none" stroke="#76FF03" stroke-width="5.5" stroke-dasharray="9 3.5" opacity="0.92"/>
+        <path d="M 608 98 A 244 244 0 0 1 608 352" fill="none" stroke="#76FF03" stroke-width="1.2" opacity="0.45"/>
+        <path d="M 617 114 A 256 256 0 0 1 617 336" fill="none" stroke="#76FF03" stroke-width="5.5" stroke-dasharray="9 3.5" opacity="0.92"/>
+        <path d="M 332 396 Q 400 376 468 396" fill="none" stroke="#76FF03" stroke-width="6" stroke-dasharray="8 4" opacity="0.90"/>
+        <polygon points="400,26 393,40 407,40" fill="#76FF03"/>
+        <line x1="262" y1="225" x2="328" y2="225" stroke="#76FF03" stroke-width="1.8"/>
+        <line x1="472" y1="225" x2="538" y2="225" stroke="#76FF03" stroke-width="1.8"/>
+        <line x1="400" y1="122" x2="400" y2="168" stroke="#76FF03" stroke-width="1.8"/>
+        <line x1="400" y1="282" x2="400" y2="328" stroke="#76FF03" stroke-width="1.8"/>
+        <path d="M 356 205 L 356 193 L 368 193 M 444 205 L 444 193 L 432 193 M 356 245 L 356 257 L 368 257 M 444 245 L 444 257 L 432 257" fill="none" stroke="#76FF03" stroke-width="1.6" opacity="0.9"/>
+      </svg>
+      <div class="dive-readout-left"><span id="dive-pct">100%</span><small>NEURAL LINK</small></div>
+      <div class="dive-readout-right"><span data-i18n="dive_engaging">BEVETÉSI UGRÁS // FPS</span><small>SYNC LOCK</small></div>
+    </div>
+  </div>
+  <div id="mission-banner" aria-live="polite">
+    <div class="mission-banner-hex"></div>
+    <span id="mission-banner-text" data-i18n="mission_complete">KÜLDETÉS TELJESÍTVE</span>
   </div>
 
   <!-- Main AIn Tactical Command HUD -->
@@ -64,7 +96,7 @@
         <div class="brand-pill">
           <span id="hud-badge-slot"></span>
           <span data-i18n="app_title">VASFRONT</span>
-          <span id="brand-ver" class="brand-ver">v2.0</span>
+          <span id="brand-ver" class="brand-ver">v4.0</span>
         </div>
         <div class="stat-chip credits"><span>◈</span><span id="hud-credits">1350 CR</span></div>
         <div id="hud-power-chip" class="stat-chip power-ok"><span>⚡</span><span id="hud-power">95/0</span></div>
@@ -76,7 +108,7 @@
       <div id="top-extra-chips" class="top-group"></div>
 
       <div class="top-group top-actions">
-        <button id="btn-env-cycle" class="hud-btn">Alkonyat • Tiszta</button>
+        <button id="btn-env-cycle" class="hud-btn">Éjszaka • Eső</button>
         <button id="btn-campaign" class="hud-btn gold" data-i18n="btn_campaign">Hadjárat</button>
         <button id="btn-command" class="hud-btn" data-i18n="btn_command">Parancs</button>
         <button id="btn-multiplayer" class="hud-btn" data-i18n="btn_multiplayer">Online</button>
@@ -91,26 +123,31 @@
     <main id="mid-layer">
       <div id="event-feed"></div>
 
-      <aside id="rts-sidebar" class="hud-interactive">
-        <div class="sidebar-tabs">
-          <button id="tab-buildings" class="hud-btn active" data-i18n="tab_buildings">Épületek</button>
-          <button id="tab-units" class="hud-btn" data-i18n="tab_units">Egységek</button>
+      <div id="right-command-column">
+        <div id="radar-wrap" class="hud-interactive">
+          <div class="radar-stage">
+            <div id="radar-power-bar"><div id="radar-power-fill"></div></div>
+            <canvas id="radar-canvas" width="142" height="142"></canvas>
+          </div>
+          <div class="radar-caption">
+            <span data-i18n="radar_label">TAKTIKAI RADAR</span>
+            <span id="radar-timer">00:00</span>
+          </div>
         </div>
-        <div id="build-grid" class="build-grid"></div>
-        <div class="sidebar-section-label" data-i18n="tab_tactical">Taktikai Rendszerek</div>
-        <div id="special-abilities" class="special-abilities"></div>
-      </aside>
+
+        <aside id="rts-sidebar" class="hud-interactive">
+          <div class="sidebar-tabs">
+            <button id="tab-buildings" class="hud-btn active" data-i18n="tab_buildings">Épületek</button>
+            <button id="tab-units" class="hud-btn" data-i18n="tab_units">Egységek</button>
+          </div>
+          <div id="build-grid" class="build-grid"></div>
+          <div class="sidebar-section-label" data-i18n="tab_tactical">Taktikai Rendszerek</div>
+          <div id="special-abilities" class="special-abilities"></div>
+        </aside>
+      </div>
     </main>
 
     <footer id="bottom-bar">
-      <div id="radar-wrap" class="hud-interactive">
-        <canvas id="radar-canvas" width="142" height="142"></canvas>
-        <div class="radar-caption">
-          <span data-i18n="radar_label">TAKTIKAI RADAR</span>
-          <span id="radar-timer">00:00</span>
-        </div>
-      </div>
-
       <div id="command-dock" class="hud-interactive">
         <div class="selection-summary">
           <div id="sel-title" class="sel-title" data-i18n="sel_none">Nincs kijelölve</div>

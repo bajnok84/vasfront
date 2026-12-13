@@ -1,5 +1,5 @@
-// Vasfront 2.0 — Core Game Configuration & Constants
-export const VASFRONT_VERSION = '2.0';
+// Vasfront 4.0 — Core Game Configuration & Constants
+export const VASFRONT_VERSION = '4.0';
 export const FAIL_FAST_TIMEOUT_MS = 8000;
 export const MATCHMAKING_TIMEOUT_MS = 10000;
 export const WORLD_SIZE = 200;
@@ -189,13 +189,32 @@ export const UNITS = {
     radius: 2.3,
     carryCapacity: 240,
     combatPlayable: false
+  },
+  infantry_squad: {
+    id: 'infantry_squad',
+    nameKey: 'unit_infantry_squad',
+    cost: 180,
+    buildTime: 2.8,
+    maxHp: 240,
+    speed: 12.5,
+    range: 24,
+    damage: 22,
+    splash: 0,
+    fireRate: 0.18,
+    projectileSpeed: 84,
+    projectileType: 'bullet',
+    isAir: false,
+    vision: 34,
+    radius: 1.5,
+    combatPlayable: true,
+    magSize: 40
   }
 };
 
 export const QUALITY_PRESETS = {
-  low: { pixelRatio: 0.85, shadowSize: 512, shadows: false, bloom: false, rainCount: 160 },
-  medium: { pixelRatio: 1.15, shadowSize: 1024, shadows: true, bloom: true, rainCount: 420 },
-  ultra: { pixelRatio: 1.6, shadowSize: 2048, shadows: true, bloom: true, rainCount: 850 }
+  low: { pixelRatio: 0.85, shadowSize: 512, shadows: false, bloom: false, rainCount: 220, planarReflections: false },
+  medium: { pixelRatio: 1.15, shadowSize: 1024, shadows: true, bloom: true, rainCount: 680, planarReflections: true },
+  ultra: { pixelRatio: 1.6, shadowSize: 2048, shadows: true, bloom: true, rainCount: 1100, planarReflections: true }
 };
 
 export const TIME_PRESETS = {
@@ -222,14 +241,14 @@ export const TIME_PRESETS = {
     headlights: false
   },
   night: {
-    sunElevation: 38,
-    sunIntensity: 0.72,
-    ambientIntensity: 0.28,
-    fogDensity: 0.0028,
-    skyTop: 0x03060c,
-    skyHorizon: 0x0a1626,
-    sunColor: 0x6ea8ff,
-    stormFactor: 0.88,
+    sunElevation: 36,
+    sunIntensity: 1.15,
+    ambientIntensity: 0.50,
+    fogDensity: 0.0038,
+    skyTop: 0x050b14,
+    skyHorizon: 0x132030,
+    sunColor: 0x7fb4e0,
+    stormFactor: 0.92,
     headlights: true
   }
 };
