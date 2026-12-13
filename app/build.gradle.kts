@@ -1,4 +1,4 @@
-// Vasfront 4.0 — App Gradle build configuration (Commercial Release Ready)
+// Vasfront 4.1 — App Gradle build configuration (Commercial Release Ready)
 import java.util.Properties
 
 plugins {
@@ -47,8 +47,8 @@ android {
         applicationId = "com.ain.vasfront"
         minSdk = 26
         targetSdk = 35
-        versionCode = 40000 + ciRunNumber
-        versionName = "4.0"
+        versionCode = 40100 + ciRunNumber
+        versionName = "4.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         manifestPlaceholders["admobAppId"] = admobAppId

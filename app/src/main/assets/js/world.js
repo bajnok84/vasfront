@@ -1517,7 +1517,8 @@ export class BattlefieldWorld {
     puddleGeo.rotateX(-Math.PI / 2);
     this.puddleMat = createWetPuddleOverlayMaterial(
       this.rendererObj?.reflectionRT?.texture || null,
-      this.rendererObj?.reflectMatrix || null
+      this.rendererObj?.reflectMatrix || null,
+      this.rendererObj?.scene?.environment || null
     );
     const puddleMesh = new THREE.Mesh(puddleGeo, this.puddleMat);
     puddleMesh.position.set(0, 0.422, 0);
