@@ -37,6 +37,19 @@ const _lut64to256 = (() => {
   return { i0, i1, t };
 })();
 
+const _lut128to256 = (() => {
+  const i0 = new Int32Array(256);
+  const i1 = new Int32Array(256);
+  const t = new Float32Array(256);
+  for (let i = 0; i < 256; i++) {
+    const s = i >> 1;
+    i0[i] = s & 127;
+    i1[i] = (s + 1) & 127;
+    t[i] = (i & 1) * 0.5;
+  }
+  return { i0, i1, t };
+})();
+
 function hash2i(x, y, seed = 0) {
   let h = Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263) + Math.imul(seed | 0, 1442695041);
   h = Math.imul(h ^ (h >>> 13), 1274126177);
@@ -228,13 +241,15 @@ function heightToNormalCanvas(heightData, size, strength = 3.2) {
   return c;
 }
 
-function makeTexture(canvas, srgb = false, repeat = 1) {
+function makeTexture(canvas, srgb = false, repeatX = 1, repeatY = null) {
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(repeat, repeat);
+  const rx = typeof repeatX === 'number' && repeatX > 0 ? repeatX : 1;
+  const ry = typeof repeatY === 'number' && repeatY > 0 ? repeatY : rx;
+  tex.repeat.set(rx, ry);
   tex.anisotropy = 8;
-  if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
+  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.needsUpdate = true;
   return tex;
 }
@@ -244,7 +259,7 @@ function makeSpriteTexture(canvas, srgb = true) {
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.anisotropy = 4;
-  if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
+  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.needsUpdate = true;
   return tex;
 }
@@ -263,7 +278,10 @@ const _cache = {
   fireball: null,
   rotorBlur: null,
   oreGlow: null,
-  rock: null
+  rock: null,
+  rifle: null,
+  turbulentSmoke: null,
+  muzzleFlame: null
 };
 
 // ---------------------------------------------------------------------------
@@ -2008,6 +2026,18 @@ export function createSkyDomeMaterial() {
         return v;
       }
 
+      float fbm3(vec2 p) {
+        float v = 0.0;
+        float a = 0.52;
+        mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+        for (int i = 0; i < 3; i++) {
+          v += a * noise2(p);
+          p = rot * p * 2.06 + vec2(3.1, 5.7);
+          a *= 0.48;
+        }
+        return v;
+      }
+
       float starHash(vec3 p) {
         p = fract(p * 0.3183099 + 0.1);
         p *= 17.0;
@@ -2020,78 +2050,103 @@ export function createSkyDomeMaterial() {
         vec3 sDir = normalize(uSunDir);
         float sunAmt = max(dot(dir, sDir), 0.0);
 
-        // Deep stormy atmospheric gradient
-        vec3 col = mix(uHorizonColor, uTopColor, pow(max(h, 0.0001), 0.54));
+        // Deep brooding atmospheric sky gradient
+        vec3 col = mix(uHorizonColor, uTopColor, pow(max(h, 0.0001), 0.52));
 
-        // Distant war-torn battlefield fiery amber horizon glow
-        float azimVar = 0.55 + 0.45 * noise2(vec2(atan(dir.z, dir.x) * 2.4 + 1.1, uTime * 0.02));
+        // Horizon glow: fiery war-dusk horizon at dusk, cold steel-blue storm horizon at night (zero brown cast!)
+        float azim = atan(dir.z, dir.x);
+        float azimVar = 0.55 + 0.45 * noise2(vec2(azim * 2.6 + 1.1, uTime * 0.018));
         float battleBand = exp(-abs(dir.y) * 10.5) * azimVar;
-        vec3 fireHaze = mix(vec3(0.95, 0.44, 0.16), vec3(0.24, 0.14, 0.09), uNightFactor);
-        col += fireHaze * battleBand * (0.28 + uStormFactor * 0.18);
-        col += uSunColor * exp(-abs(dir.y) * 8.0) * (0.24 - uNightFactor * 0.16);
+        vec3 duskHaze = vec3(0.95, 0.42, 0.14);
+        vec3 nightStormHaze = vec3(0.055, 0.115, 0.195);
+        vec3 horGlow = mix(duskHaze, nightStormHaze, uNightFactor);
+        col += horGlow * battleBand * (0.26 + uStormFactor * 0.16);
+        col += uSunColor * exp(-abs(dir.y) * 8.5) * (0.22 - uNightFactor * 0.15);
 
-        // Mie forward scattering & sun/moon disc behind storm deck
-        col += uSunColor * pow(max(sunAmt, 0.0001), 8.0) * (0.46 - uNightFactor * 0.26);
-        col += (uSunColor * 1.45 + vec3(0.32)) * smoothstep(0.9962, 0.9994, sunAmt) * (1.0 - uNightFactor * 0.52);
+        // Mie scattering & moon/sun halo behind thunderclouds
+        col += uSunColor * pow(max(sunAmt, 0.0001), 9.0) * (0.44 - uNightFactor * 0.24);
+        col += (uSunColor * 1.4 + vec3(0.32)) * smoothstep(0.9962, 0.9994, sunAmt) * (1.0 - uNightFactor * 0.46);
 
-        // Two-layer volumetric-feeling 3D-lit storm clouds
+        // Multi-layer drifting cumulonimbus thunderclouds + distant cloud-sheet lightning
         float cloudCover = 0.0;
-        if (dir.y > 0.008) {
-          float horFade = smoothstep(0.008, 0.17, dir.y);
+        if (dir.y > 0.006) {
+          float horFade = smoothstep(0.006, 0.16, dir.y);
           vec2 sunProj = normalize(sDir.xz + vec2(0.0001, 0.0001));
 
-          // High windswept storm veil
-          vec2 uvHigh = dir.xz / (dir.y + 0.34);
-          float driftH = uTime * 0.009;
-          float highC = fbm(uvHigh * 1.85 + vec2(driftH * 1.4, -driftH * 0.6));
-          float highDens = smoothstep(0.42 - uStormFactor * 0.12, 0.80, highC) * horFade * 0.52;
+          // Stratum 1: High windswept anvil/cirrus storm deck
+          vec2 uvHigh = dir.xz / (dir.y + 0.36);
+          float driftH = uTime * 0.010;
+          float highC = fbm3(uvHigh * 1.75 + vec2(driftH * 1.35, -driftH * 0.55));
+          float highDens = smoothstep(0.38 - uStormFactor * 0.14, 0.78, highC) * horFade * 0.58;
           vec3 highCol = mix(
-            mix(vec3(0.18, 0.22, 0.28), vec3(0.05, 0.08, 0.13), uNightFactor),
-            mix(uHorizonColor * 1.1 + uSunColor * 0.32, vec3(0.18, 0.30, 0.44), uNightFactor),
-            clamp(pow(max(sunAmt, 0.0001), 2.5) * 0.75 + 0.25, 0.0, 1.0)
+            mix(vec3(0.16, 0.20, 0.27), vec3(0.032, 0.058, 0.102), uNightFactor),
+            mix(uHorizonColor * 1.05 + uSunColor * 0.28, vec3(0.13, 0.24, 0.38), uNightFactor),
+            clamp(pow(max(sunAmt, 0.0001), 2.5) * 0.72 + 0.24, 0.0, 1.0)
           );
           col = mix(col, highCol, highDens);
 
-          // Heavy brooding lower storm cloud deck with directional 3D self-shadowing
-          vec2 uvLow = dir.xz / (dir.y + 0.19);
-          float drift = uTime * 0.015;
-          vec2 pLow = uvLow * 1.18 + vec2(drift, drift * 0.45);
+          // Stratum 2: Towering sculpted cumulonimbus thunderclouds with domain-warped turrets
+          vec2 uvLow = dir.xz / (dir.y + 0.185);
+          float drift = uTime * 0.017;
+          vec2 warp = vec2(
+            fbm3(uvLow * 0.85 + vec2(drift * 0.65, -drift * 0.35)),
+            fbm3(uvLow * 0.85 + vec2(4.2 - drift * 0.45, 2.7 + drift * 0.55))
+          ) - 0.5;
+          vec2 pLow = uvLow * 1.12 + vec2(drift, drift * 0.42) + warp * 0.34;
           float cBase = fbm(pLow);
-          float cDetail = fbm(pLow * 2.15 - vec2(drift * 1.6, -drift * 0.55));
-          float c = cBase * 0.68 + cDetail * 0.32;
+          float cTurret = 1.0 - abs(fbm3(pLow * 2.25 - vec2(drift * 1.4, -drift * 0.5)) * 2.0 - 1.0);
+          float c = cBase * 0.72 + cTurret * 0.28;
 
-          // Directional offset sample toward sun/horizon yields 3D lit ridges & dark shadowed bellies
-          float cLitSample = fbm(pLow + sunProj * 0.16);
-          float lightDiff = clamp((c - cLitSample) * 3.8 + 0.36, 0.0, 1.0);
+          // Directional self-shadowing toward sun/moon yields crisp lit ridges & deep storm bellies
+          float cLitSample = fbm(pLow + sunProj * 0.15);
+          float lightDiff = clamp((cBase - cLitSample) * 4.2 + 0.34, 0.0, 1.0);
 
-          float density = smoothstep(0.38 - uStormFactor * 0.16, 0.76, c) * horFade;
+          float density = smoothstep(0.34 - uStormFactor * 0.18, 0.74, c) * horFade;
           cloudCover = clamp(density + highDens * 0.55, 0.0, 1.0);
 
-          // Brooding charcoal-slate bellies + silver-blue edges + fiery amber cloud undersides near horizon
-          vec3 darkBelly = mix(vec3(0.075, 0.098, 0.135), vec3(0.020, 0.032, 0.055), uNightFactor);
-          vec3 silverRim = mix(vec3(0.46, 0.56, 0.66), vec3(0.16, 0.30, 0.46), uNightFactor);
-          vec3 amberUnder = mix(vec3(0.95, 0.46, 0.16), vec3(0.20, 0.14, 0.12), uNightFactor);
+          vec3 darkBelly = mix(vec3(0.065, 0.088, 0.128), vec3(0.014, 0.025, 0.044), uNightFactor);
+          vec3 silverRim = mix(vec3(0.42, 0.53, 0.64), vec3(0.13, 0.26, 0.42), uNightFactor);
+          vec3 horizonUnder = mix(vec3(0.92, 0.44, 0.15), vec3(0.075, 0.145, 0.245), uNightFactor);
 
-          float underLit = exp(-dir.y * 5.2) * (1.0 - smoothstep(0.42, 0.82, cBase)) * (0.45 + 0.55 * azimVar);
-          float sunEdge = pow(max(sunAmt, 0.0001), 3.2) * (1.0 - density * 0.45);
-          vec3 cloudCol = mix(darkBelly, silverRim, clamp(lightDiff * 0.58 + sunEdge * 0.52, 0.0, 1.0));
-          cloudCol = mix(cloudCol, amberUnder, clamp(underLit * (0.68 - uNightFactor * 0.42), 0.0, 0.72));
+          float underLit = exp(-dir.y * 5.0) * (1.0 - smoothstep(0.42, 0.82, cBase)) * (0.45 + 0.55 * azimVar);
+          float sunEdge = pow(max(sunAmt, 0.0001), 3.4) * (1.0 - density * 0.42);
+          vec3 cloudCol = mix(darkBelly, silverRim, clamp(lightDiff * 0.58 + sunEdge * 0.54, 0.0, 1.0));
+          cloudCol = mix(cloudCol, horizonUnder, clamp(underLit * mix(0.68, 0.42, uNightFactor), 0.0, 0.72));
 
-          // Localized intermittent storm sheet lightning illuminating cloud pockets from within
-          float pulseA = sin(uTime * 1.9 + 0.7) * sin(uTime * 5.3 + 1.4) * sin(uTime * 11.7);
-          float flash = smoothstep(0.84, 0.99, pulseA) * smoothstep(0.20, 0.85, uStormFactor);
-          float boltPocket = smoothstep(0.54, 0.82, cBase) * smoothstep(0.50, 0.78, noise2(uvLow * 0.85 + vec2(floor(uTime * 0.7), 2.3)));
-          cloudCol += vec3(0.42, 0.84, 1.25) * flash * boltPocket * 1.15;
+          // Stratum 3: Fast low ragged storm scud wisps along horizon
+          vec2 pScud = (dir.xz / (dir.y + 0.10)) * 0.92 + vec2(drift * 2.1, drift * 0.85);
+          float scud = fbm3(pScud);
+          float scudDens = smoothstep(0.56 - uStormFactor * 0.12, 0.86, scud) * horFade * (1.0 - smoothstep(0.14, 0.48, dir.y)) * 0.52;
+          cloudCol = mix(cloudCol, darkBelly * 0.85, scudDens);
 
-          col = mix(col, cloudCol, density * 0.92);
+          // Occasional distant cloud-sheet lightning (natural hash-gated double-flicker illuminating localized thunderhead cells)
+          float cellIdx = floor(uTime * 0.34);
+          float cellPhase = fract(uTime * 0.34);
+          float trigger = step(0.68, hash21(vec2(cellIdx, 19.7)));
+          float pulse1 = exp(-cellPhase * 22.0);
+          float pulse2 = exp(-max(cellPhase - 0.085, 0.0) * 26.0) * step(0.085, cellPhase) * 0.78;
+          float flash = trigger * (pulse1 + pulse2) * smoothstep(0.22, 0.82, uStormFactor);
+
+          vec2 boltAzim = vec2(
+            hash21(vec2(cellIdx, 3.1)) * 6.2831853 - 3.1415926,
+            0.09 + hash21(vec2(cellIdx, 8.9)) * 0.24
+          );
+          float dAz = abs(mod(azim - boltAzim.x + 3.1415926, 6.2831853) - 3.1415926);
+          float dEl = abs(dir.y - boltAzim.y);
+          float regionMask = exp(-(dAz * dAz * 2.6 + dEl * dEl * 16.0));
+          float pocket = smoothstep(0.44, 0.78, cBase) * smoothstep(0.35, 0.75, cTurret);
+          cloudCol += vec3(0.46, 0.82, 1.32) * flash * regionMask * (0.25 + pocket * 1.15);
+
+          col = mix(col, cloudCol, clamp(density * 0.94 + scudDens * 0.35, 0.0, 0.97));
         }
 
-        // Crisp stars ONLY when uNightFactor > 0.65 and peeking through cloud breaks
+        // Crisp stars ONLY when uNightFactor > 0.65 and peeking through thin cloud breaks
         if (uNightFactor > 0.65 && h > 0.08) {
           float s = starHash(floor(dir * 310.0));
           float twinkle = 0.68 + 0.32 * sin(uTime * 2.8 + s * 64.0);
           float nightMask = smoothstep(0.65, 0.98, uNightFactor);
-          float star = smoothstep(0.9968, 0.9996, s) * twinkle * nightMask * (1.0 - cloudCover * 0.90);
+          float stormClear = 1.0 - smoothstep(0.55, 0.96, uStormFactor) * 0.65;
+          float star = smoothstep(0.9968, 0.9996, s) * twinkle * nightMask * stormClear * (1.0 - cloudCover * 0.94);
           vec3 starCol = mix(vec3(0.76, 0.90, 1.0), vec3(1.0, 0.94, 0.82), fract(s * 37.0));
           col += starCol * star * 1.35;
         }
@@ -2543,7 +2598,7 @@ export function createVolumetricBeamMaterial(colorHex = 0x8ed8ff, opacity = 0.22
         float dust = 0.84 + 0.16 * sin(vWorldPos.y * 0.55 - uTime * 1.15 + vWorldPos.x * 0.22)
                                  * cos(vWorldPos.z * 0.28 + uTime * 0.65);
 
-        float sourceBoost = 1.0 + (1.0 - smoothstep(0.0, 0.35, vUv.y)) * 0.45;
+        float sourceBoost = 1.0 + (1.0 - smoothstep(0.0, 0.35, vUv.y)) * 0.55;
         vec3 col = uColor * sourceBoost;
         float alpha = clamp(edgeFade * vFade * shaft * dust * uOpacity, 0.0, 1.0);
 
@@ -2566,7 +2621,8 @@ export function createCinematicGradeShader() {
       uChromatic: { value: 0.00022 },
       uContrast: { value: 1.07 },
       uWarmth: { value: 0.04 },
-      uTime: { value: 0.0 }
+      uTime: { value: 0.0 },
+      uRainLens: { value: 0.0 }
     },
     vertexShader: `
       varying vec2 vUv;
@@ -2582,21 +2638,75 @@ export function createCinematicGradeShader() {
       uniform float uContrast;
       uniform float uWarmth;
       uniform float uTime;
+      uniform float uRainLens;
       varying vec2 vUv;
 
+      float lensHash(vec2 p) {
+        p = fract(p * vec2(127.1, 311.7));
+        p += dot(p, p + 43.17);
+        return fract(p.x * p.y);
+      }
+
+      // Subtle camera-lens raindrop beads + gravity streaks along outer viewport edges
+      vec3 rainDropLayer(vec2 uv, vec2 grid, float t) {
+        vec2 st = uv * grid;
+        float colShift = lensHash(vec2(floor(st.x), 11.3));
+        st.y += t * (0.28 + colShift * 0.24) + colShift * 6.28;
+        vec2 id = floor(st);
+        vec2 gv = fract(st) - 0.5;
+
+        float seed = lensHash(id);
+        if (seed < 0.42) return vec3(0.0);
+
+        float phase = fract(t * (0.18 + seed * 0.16) + seed * 9.1);
+        float dropX = (seed - 0.71) * 0.52 + sin(st.y * 1.4 + seed * 12.0) * 0.08;
+        float dropY = 0.34 - phase * 0.68;
+
+        vec2 cellAspect = vec2(1.0, grid.x / grid.y);
+        vec2 d = (gv - vec2(dropX, dropY)) * cellAspect;
+        float r = length(d);
+        float dropMask = smoothstep(0.16, 0.04, r);
+
+        // Thin vertical gravity streak trailing above sliding droplet
+        float streakX = abs(gv.x - dropX - sin(gv.y * 5.0 + seed * 7.0) * 0.025);
+        float trailFade = smoothstep(dropY, dropY + 0.46, gv.y) * (1.0 - smoothstep(dropY + 0.32, dropY + 0.58, gv.y));
+        float streak = smoothstep(0.042, 0.008, streakX) * trailFade * 0.45;
+
+        vec2 refr = d * dropMask * 3.8 + vec2(gv.x - dropX, 0.0) * streak * 0.45;
+        float rim = smoothstep(0.08, 0.15, r) * dropMask * max(-d.y * 6.5 + 0.35, 0.0);
+        float glint = rim * 0.55 + streak * 0.18;
+        return vec3(refr, glint);
+      }
+
       void main() {
-        // 1. Radial lens chromatic aberration (razor-sharp center, subtle combat shockwave fringe at edges)
         vec2 fromCenter = vUv - vec2(0.5);
         float r2 = dot(fromCenter, fromCenter);
+
+        // 0. Subtle edge water droplets & gravity streaks during FPS rain
+        vec2 sampleUv = vUv;
+        float lensGlow = 0.0;
+        if (uRainLens > 0.001) {
+          float edgeDist = length(fromCenter * vec2(1.0, 0.86));
+          float edgeZone = smoothstep(0.25, 0.60, edgeDist) * clamp(uRainLens, 0.0, 1.0);
+          if (edgeZone > 0.002) {
+            vec3 dropsA = rainDropLayer(vUv, vec2(15.0, 8.5), uTime);
+            vec3 dropsB = rainDropLayer(vUv + vec2(0.37, 0.19), vec2(26.0, 15.0), uTime * 1.18 + 2.4);
+            vec2 refrOffset = (dropsA.xy + dropsB.xy * 0.65) * 0.015 * edgeZone;
+            sampleUv = clamp(vUv - refrOffset, vec2(0.001), vec2(0.999));
+            lensGlow = (dropsA.z + dropsB.z * 0.72) * edgeZone;
+          }
+        }
+
+        // 1. Radial lens chromatic aberration (razor-sharp center, subtle combat shockwave fringe at edges)
         vec2 caOffset = fromCenter * (uChromatic * (1.0 + r2 * 3.6));
 
-        vec4 baseSample = texture2D(tDiffuse, vUv);
-        float rChan = texture2D(tDiffuse, clamp(vUv + caOffset, 0.001, 0.999)).r;
+        vec4 baseSample = texture2D(tDiffuse, sampleUv);
+        float rChan = texture2D(tDiffuse, clamp(sampleUv + caOffset, 0.001, 0.999)).r;
         float gChan = baseSample.g;
-        float bChan = texture2D(tDiffuse, clamp(vUv - caOffset, 0.001, 0.999)).b;
+        float bChan = texture2D(tDiffuse, clamp(sampleUv - caOffset, 0.001, 0.999)).b;
         vec3 col = max(vec3(rChan, gChan, bChan), vec3(0.0));
 
-        // 2. Linear-HDR-safe filmic S-curve contrast around 18% photographic mid-grey (preserves HDR before OutputPass ACES)
+        // 2. Linear-HDR-safe filmic S-curve contrast around 18% photographic mid-grey
         float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
         float pLuma = luma / (1.0 + luma);
         float contrastAmt = clamp(uContrast, 0.75, 1.45);
@@ -2604,18 +2714,25 @@ export function createCinematicGradeShader() {
         float curveWeight = 0.62 / (1.0 + luma * 0.55);
         col = mix(col, pivoted, curveWeight);
 
-        // 3. Subtle cinematic split-toning: cool storm-teal shadows & warm amber highlights (adapts to night uWarmth < 0)
-        float shadowMask = pow(max(1.0 - pLuma, 0.0001), 2.4);
+        // 3. Cinematic split-toning: cool storm-teal shadows & warm fire highlight brilliance
+        float shadowMask = pow(max(1.0 - pLuma, 0.0001), 2.5);
         float highlightMask = smoothstep(0.16, 0.74, pLuma);
-        vec3 tealShadowTint = vec3(0.955, 1.005, 1.055);
-        col = mix(col, col * tealShadowTint, shadowMask * 0.42);
+        vec3 tealShadowTint = vec3(0.905, 0.992, 1.078);
+        col = mix(col, col * tealShadowTint, shadowMask * 0.48);
 
         vec3 warmGain = vec3(
-          1.0 + uWarmth * 1.15,
-          1.0 + uWarmth * 0.30,
-          1.0 - uWarmth * 1.05
+          1.0 + uWarmth * 0.95,
+          1.0 + uWarmth * 0.25,
+          1.0 - uWarmth * 0.85
         );
-        col = mix(col, col * warmGain, highlightMask * 0.68);
+        col = mix(col, col * warmGain, highlightMask * 0.58);
+
+        // Preserve warm fire/muzzle/explosion highlights even during cool night grading
+        float fireBias = smoothstep(0.02, 0.34, col.r - col.b) * highlightMask;
+        col = mix(col, col * vec3(1.10, 1.01, 0.86), fireBias * 0.55);
+
+        // Subtle cool storm-blue rain droplet meniscus sheen near lens edges
+        col += vec3(0.46, 0.74, 1.02) * lensGlow * 0.28;
 
         // 4. Radial cinematic lens vignette
         vec2 vigPos = fromCenter * vec2(2.0, 1.84);
@@ -2632,4 +2749,868 @@ export function createCinematicGradeShader() {
       }
     `
   };
+}
+
+// ---------------------------------------------------------------------------
+// 21. v4.0 Storm Base Wet Rain-Slicked Charcoal Asphalt PBR (512x512)
+// ---------------------------------------------------------------------------
+
+let _wetAsphaltCache = null;
+
+export function createWetAsphaltPBRTextures(repeatX = 4, repeatY = null) {
+  const rx = typeof repeatX === 'number' && repeatX > 0 ? repeatX : 4;
+  const ry = typeof repeatY === 'number' && repeatY > 0 ? repeatY : rx;
+
+  if (!_wetAsphaltCache) {
+    const size = 512;
+    const albedoC = createCanvas(size);
+    const roughC = createCanvas(size);
+    const aCtx = albedoC.getContext('2d');
+    const rCtx = roughC.getContext('2d');
+    const aImg = aCtx.createImageData(size, size);
+    const rImg = rCtx.createImageData(size, size);
+    const aU32 = IS_LITTLE_ENDIAN ? new Uint32Array(aImg.data.buffer) : null;
+    const rU32 = IS_LITTLE_ENDIAN ? new Uint32Array(rImg.data.buffer) : null;
+    const aData = aImg.data;
+    const rData = rImg.data;
+
+    const macro = buildPeriodicNoiseField(128, 4, 4, 901, 0.56);
+    const detail = buildPeriodicNoiseField(128, 16, 3, 937, 0.54);
+    const cracks = buildTileableVoronoiEdge(128, 8, 977);
+    const puddleNoise = buildPeriodicNoiseField(128, 3, 3, 991, 0.58);
+    const grimeNoise = buildPeriodicNoiseField(128, 6, 3, 953, 0.52);
+
+    const { i0: lutI0, i1: lutI1, t: lutT } = _lut128to512;
+
+    for (let y = 0; y < size; y++) {
+      const y0 = lutI0[y] << 7;
+      const y1 = lutI1[y] << 7;
+      const ty = lutT[y];
+      const invTy = 1.0 - ty;
+      const rowOff = y * size;
+
+      // Subtle weathered expansion joint seams every 256px
+      const dySlab = Math.min(y & 255, 256 - (y & 255));
+      const hSlabJoint = dySlab < 2 ? (1.0 - dySlab * 0.5) : 0.0;
+
+      for (let x = 0; x < size; x++) {
+        const x0 = lutI0[x];
+        const x1 = lutI1[x];
+        const tx = lutT[x];
+        const invTx = 1.0 - tx;
+
+        const w00 = invTx * invTy;
+        const w10 = tx * invTy;
+        const w01 = invTx * ty;
+        const w11 = tx * ty;
+
+        const idx00 = y0 + x0;
+        const idx10 = y0 + x1;
+        const idx01 = y1 + x0;
+        const idx11 = y1 + x1;
+
+        const nM = macro[idx00] * w00 + macro[idx10] * w10 + macro[idx01] * w01 + macro[idx11] * w11;
+        const nD = detail[idx00] * w00 + detail[idx10] * w10 + detail[idx01] * w01 + detail[idx11] * w11;
+        const pd = puddleNoise[idx00] * w00 + puddleNoise[idx10] * w10 + puddleNoise[idx01] * w01 + puddleNoise[idx11] * w11;
+        const gr = grimeNoise[idx00] * w00 + grimeNoise[idx10] * w10 + grimeNoise[idx01] * w01 + grimeNoise[idx11] * w11;
+
+        // Domain-warped jagged asphalt fracture lookup
+        const wfx = x * 0.25 + (nD - 0.5) * 14.0;
+        const wfy = y * 0.25 + (nM - 0.5) * 14.0;
+        const wix = Math.floor(wfx);
+        const wiy = Math.floor(wfy);
+        const wtx = wfx - wix;
+        const wty = wfy - wiy;
+        const wx0 = wix & 127;
+        const wx1 = (wix + 1) & 127;
+        const wr0 = (wiy & 127) << 7;
+        const wr1 = ((wiy + 1) & 127) << 7;
+        const c0 = cracks[wr0 + wx0] + (cracks[wr0 + wx1] - cracks[wr0 + wx0]) * wtx;
+        const cr = c0 + (cracks[wr1 + wx0] + (cracks[wr1 + wx1] - cracks[wr1 + wx0]) * wtx - c0) * wty;
+
+        // Full-res 512px mineral aggregate speckles (strictly cool charcoal/quartz, zero brown/tan)
+        let hg = Math.imul(x, 374761393) + Math.imul(y, 668265263) + 731991;
+        hg = Math.imul(hg ^ (hg >>> 13), 1274126177);
+        const aggSeed = ((hg ^ (hg >>> 16)) & 1023) * 0.0009775171;
+        const microGrain = aggSeed - 0.5;
+        const quartzSpeck = aggSeed > 0.90 ? (aggSeed - 0.90) * 10.0 : 0.0;
+
+        const dxSlab = Math.min(x & 255, 256 - (x & 255));
+        const vSlabJoint = dxSlab < 2 ? (1.0 - dxSlab * 0.5) : 0.0;
+        const slabJoint = Math.max(hSlabJoint, vSlabJoint) * 0.72;
+
+        // Dark tar-sealed cracks (smoothstep for anti-aliased jagged lines)
+        let tc = (cr - 0.006) * 28.57;
+        tc = tc <= 0 ? 0 : tc >= 1 ? 1 : tc * tc * (3 - 2 * tc);
+        const crackAmt = (1.0 - tc) * (0.45 + 0.55 * nM);
+
+        // Glossy standing water puddles (smooth organic basins)
+        const basin = pd + (nM - 0.5) * 0.24 + (nD - 0.5) * 0.08;
+        let tp = (basin - 0.36) * 5.882;
+        tp = tp <= 0 ? 0 : tp >= 1 ? 1 : tp * tp * (3 - 2 * tp);
+        const puddleAmt = 1.0 - tp;
+
+        // Subtle weathered lane grime & dual vehicle tire-wear tracks (cool slate oil-film)
+        const tireWave = 0.5 + 0.5 * Math.cos((x / size) * Math.PI * 4.0);
+        const laneGrime = tireWave * (0.40 + 0.60 * gr);
+
+        // Deep dark rain-slicked charcoal asphalt (#1c222a to #28303b), strictly cool B > G > R
+        let r = 28 + nM * 7.5 + nD * 4.5 + microGrain * 5.5 + quartzSpeck * 11.0;
+        let g = 34 + nM * 8.5 + nD * 5.5 + microGrain * 6.0 + quartzSpeck * 13.0;
+        let b = 42 + nM * 10.0 + nD * 7.0 + microGrain * 6.5 + quartzSpeck * 15.0;
+
+        // Weathered grime & wet puddle darkening + dark tar cracks
+        const grimeMul = 1.0 - laneGrime * 0.14;
+        const waterDark = 1.0 - puddleAmt * 0.26 - slabJoint * 0.36;
+        const tarBlend = crackAmt * 0.72;
+        r = r * grimeMul * waterDark * (1.0 - tarBlend) + 12.0 * tarBlend;
+        g = g * grimeMul * waterDark * (1.0 - tarBlend) + 15.0 * tarBlend;
+        b = b * grimeMul * waterDark * (1.0 - tarBlend) + 20.0 * tarBlend;
+
+        // Crisp micro-aggregate height flattened cleanly inside puddles, carved in tar cracks
+        const rawH = 0.54 + (nM - 0.5) * 0.14 + (nD - 0.5) * 0.18 + microGrain * 0.14 + quartzSpeck * 0.12;
+        const h = (rawH * (1.0 - puddleAmt * 0.92) + 0.42 * puddleAmt * 0.92) - crackAmt * 0.36 - slabJoint * 0.24;
+        _scratchHeights[rowOff + x] = h < 0 ? 0 : h > 1 ? 1 : h;
+
+        // RoughnessMap: glossy puddles 0.06..0.24 (15..61), damp aggregate asphalt 0.40..0.76 (102..194)
+        const dryRough = 152 + (nD - 0.5) * 44 + microGrain * 26 - laneGrime * 28 - quartzSpeck * 18;
+        const puddleRough = 16 + (nD * 22 + aggSeed * 16) * (1.0 - puddleAmt * 0.45);
+        let roughVal = dryRough * (1.0 - puddleAmt) + puddleRough * puddleAmt;
+        if (crackAmt > 0.25) roughVal = Math.max(roughVal, 178 + crackAmt * 38);
+        if (slabJoint > 0.25) roughVal = Math.max(roughVal, 198);
+
+        const rb = roughVal < 15 ? 15 : roughVal > 238 ? 238 : (roughVal + 0.5) | 0;
+        const r8 = r < 10 ? 10 : r > 76 ? 76 : (r + 0.5) | 0;
+        const g8 = g < 12 ? 12 : g > 88 ? 88 : (g + 0.5) | 0;
+        const b8 = b < 15 ? 15 : b > 104 ? 104 : (b + 0.5) | 0;
+
+        if (aU32) {
+          aU32[rowOff + x] = 0xff000000 | (b8 << 16) | (g8 << 8) | r8;
+          rU32[rowOff + x] = 0xff000000 | (rb << 16) | (rb << 8) | rb;
+        } else {
+          const p = (rowOff + x) << 2;
+          aData[p] = r8; aData[p + 1] = g8; aData[p + 2] = b8; aData[p + 3] = 255;
+          rData[p] = rb; rData[p + 1] = rb; rData[p + 2] = rb; rData[p + 3] = 255;
+        }
+      }
+    }
+
+    aCtx.putImageData(aImg, 0, 0);
+    rCtx.putImageData(rImg, 0, 0);
+    const normalC = heightToNormalCanvas(_scratchHeights, size, 3.8);
+    _wetAsphaltCache = { albedoC, normalC, roughC };
+  }
+
+  return {
+    map: makeTexture(_wetAsphaltCache.albedoC, true, rx, ry),
+    normalMap: makeTexture(_wetAsphaltCache.normalC, false, rx, ry),
+    roughnessMap: makeTexture(_wetAsphaltCache.roughC, false, rx, ry)
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 22. v3.0 Corrugated Steel & Bunkered Concrete Wall PBR (512x512)
+// ---------------------------------------------------------------------------
+
+let _corrugatedBunkerCache = null;
+
+export function createCorrugatedBunkerPBRTextures(repeat = 2) {
+  if (!_corrugatedBunkerCache) {
+    const size = 512;
+    const albedoC = createCanvas(size);
+    const roughC = createCanvas(size);
+    const aCtx = albedoC.getContext('2d');
+    const rCtx = roughC.getContext('2d');
+    const aImg = aCtx.createImageData(size, size);
+    const rImg = rCtx.createImageData(size, size);
+    const aU32 = IS_LITTLE_ENDIAN ? new Uint32Array(aImg.data.buffer) : null;
+    const rU32 = IS_LITTLE_ENDIAN ? new Uint32Array(rImg.data.buffer) : null;
+    const aData = aImg.data;
+    const rData = rImg.data;
+
+    const grime = buildPeriodicNoiseField(128, 4, 4, 811, 0.56);
+    const streaks = buildPeriodicNoiseField(128, 14, 2, 853, 0.50);
+    const { i0: lutI0, i1: lutI1, t: lutT } = _lut128to512;
+
+    for (let y = 0; y < size; y++) {
+      const y0 = lutI0[y] << 7;
+      const y1 = lutI1[y] << 7;
+      const ty = lutT[y];
+      const invTy = 1.0 - ty;
+      const rowOff = y * size;
+
+      // Corrugated horizontal steel ribs + recessed horizontal panel welds
+      const ribWave = Math.sin((y / size) * Math.PI * 32.0);
+      const ribProfile = Math.max(-1.0, Math.min(1.0, ribWave * 1.45));
+      const bandSeam = Math.min(y & 127, 128 - (y & 127)) < 3 ? 1.0 : 0.0;
+
+      for (let x = 0; x < size; x++) {
+        const x0 = lutI0[x];
+        const x1 = lutI1[x];
+        const tx = lutT[x];
+        const invTx = 1.0 - tx;
+
+        const w00 = invTx * invTy;
+        const w10 = tx * invTy;
+        const w01 = invTx * ty;
+        const w11 = tx * ty;
+
+        const idx00 = y0 + x0;
+        const idx10 = y0 + x1;
+        const idx01 = y1 + x0;
+        const idx11 = y1 + x1;
+
+        const nG = grime[idx00] * w00 + grime[idx10] * w10 + grime[idx01] * w01 + grime[idx11] * w11;
+        // Stretch vertical rain streak coordinates via modular sampling
+        const nS = streaks[(y0 >> 2) * 128 + x0] * 0.5 + streaks[y0 + x0] * 0.5;
+        const vSeam = Math.min(x & 127, 128 - (x & 127)) < 3 ? 1.0 : 0.0;
+        const seam = Math.max(bandSeam, vSeam);
+
+        // Dark weathered steel-slate military bunker siding + slight bottom rain soot
+        const bottomSoot = y > 380 ? (y - 380) / 132.0 : 0.0;
+        const ribShade = 0.88 + ribProfile * 0.14;
+        let r = (54 + nG * 22 + nS * 10) * ribShade * (1.0 - bottomSoot * 0.25 - seam * 0.38);
+        let g = (60 + nG * 22 + nS * 11) * ribShade * (1.0 - bottomSoot * 0.25 - seam * 0.38);
+        let b = (68 + nG * 24 + nS * 12) * ribShade * (1.0 - bottomSoot * 0.22 - seam * 0.38);
+
+        // Metallic edge wear on raised rib crests & bolts near panel corners
+        if (ribProfile > 0.72) {
+          r += 10; g += 11; b += 13;
+        }
+        const localX = x & 127;
+        const localY = y & 127;
+        if ((localX === 10 || localX === 118) && (localY === 10 || localY === 118)) {
+          r += 26; g += 28; b += 32;
+        }
+
+        _scratchHeights[rowOff + x] = ribProfile * 0.36 + nG * 0.14 - seam * 0.45;
+        const roughVal = 112 + nG * 65 - Math.max(0, ribProfile) * 32 + bottomSoot * 45;
+        const rb = roughVal < 48 ? 48 : roughVal > 230 ? 230 : roughVal | 0;
+        const r8 = r < 14 ? 14 : r > 220 ? 220 : r | 0;
+        const g8 = g < 16 ? 16 : g > 225 ? 225 : g | 0;
+        const b8 = b < 18 ? 18 : b > 230 ? 230 : b | 0;
+
+        if (aU32) {
+          aU32[rowOff + x] = 0xff000000 | (b8 << 16) | (g8 << 8) | r8;
+          rU32[rowOff + x] = 0xff000000 | (rb << 16) | (rb << 8) | rb;
+        } else {
+          const p = (rowOff + x) << 2;
+          aData[p] = r8; aData[p + 1] = g8; aData[p + 2] = b8; aData[p + 3] = 255;
+          rData[p] = rb; rData[p + 1] = rb; rData[p + 2] = rb; rData[p + 3] = 255;
+        }
+      }
+    }
+
+    aCtx.putImageData(aImg, 0, 0);
+    rCtx.putImageData(rImg, 0, 0);
+    const normalC = heightToNormalCanvas(_scratchHeights, size, 3.6);
+    _corrugatedBunkerCache = { albedoC, normalC, roughC };
+  }
+
+  return {
+    map: makeTexture(_corrugatedBunkerCache.albedoC, true, repeat),
+    normalMap: makeTexture(_corrugatedBunkerCache.normalC, false, repeat),
+    roughnessMap: makeTexture(_corrugatedBunkerCache.roughC, false, repeat)
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 23. v3.0 Grounded Contact Ambient Occlusion Shadow Skirt (256x256)
+// ---------------------------------------------------------------------------
+
+let _contactShadowCache = null;
+
+export function createContactShadowTexture() {
+  if (!_contactShadowCache) {
+    const size = 256;
+    const c = createCanvas(size);
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, size, size);
+
+    // Outer ambient shadow halo + tight inner dark base contact occlusion
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+    const grad = ctx.createRadialGradient(cx, cy, size * 0.14, cx, cy, size * 0.49);
+    grad.addColorStop(0.0, 'rgba(3, 5, 9, 0.88)');
+    grad.addColorStop(0.48, 'rgba(5, 8, 14, 0.70)');
+    grad.addColorStop(0.76, 'rgba(6, 10, 16, 0.30)');
+    grad.addColorStop(1.0, 'rgba(6, 10, 16, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+
+    // Subtle square contact core matching orthogonal bunker footprints
+    ctx.fillStyle = 'rgba(2, 4, 7, 0.55)';
+    ctx.fillRect(size * 0.24, size * 0.24, size * 0.52, size * 0.52);
+
+    _contactShadowCache = c;
+  }
+  return makeSpriteTexture(_contactShadowCache, true);
+}
+
+// ---------------------------------------------------------------------------
+// 24. v4.0 Real-Time Planar Reflection Wet Puddle ShaderMaterial
+// ---------------------------------------------------------------------------
+
+export function createWetPuddleOverlayMaterial(reflectTexture, reflectMatrix) {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+    uniforms: {
+      tReflect: { value: reflectTexture || null },
+      uReflectMatrix: { value: reflectMatrix ? reflectMatrix.clone() : new THREE.Matrix4() },
+      uTime: { value: 0.0 },
+      uWetness: { value: 1.0 },
+      uReflectEnabled: { value: 1.0 }
+    },
+    vertexShader: `
+      uniform mat4 uReflectMatrix;
+      varying vec4 vReflCoord;
+      varying vec3 vWorldPos;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vWorldPos = worldPos.xyz;
+        vReflCoord = uReflectMatrix * worldPos;
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D tReflect;
+      uniform float uTime;
+      uniform float uWetness;
+      uniform float uReflectEnabled;
+      varying vec4 vReflCoord;
+      varying vec3 vWorldPos;
+      varying vec2 vUv;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float noise2(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+      }
+
+      float fbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        for (int i = 0; i < 3; i++) {
+          v += a * noise2(p);
+          p *= 2.04;
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      // Multi-scale concentric raindrop splash ripples inside standing puddles
+      vec3 rainRippleDelta(vec2 wp, float t) {
+        vec2 cell = floor(wp * 0.92);
+        vec2 local = fract(wp * 0.92) - 0.5;
+        float seed = hash21(cell);
+        float life = fract(t * 1.52 + seed * 6.2831);
+        vec2 center = (vec2(hash21(cell + 3.1), hash21(cell + 7.7)) - 0.5) * 0.44;
+        vec2 d = local - center;
+        float dist = length(d) + 0.0001;
+        float ring = sin((dist - life * 0.50) * 38.0)
+                   * exp(-abs(dist - life * 0.44) * 11.5)
+                   * (1.0 - life);
+        float splashDot = exp(-dist * dist * 180.0) * max(0.0, 1.0 - life * 5.0);
+        return vec3((d / dist) * ring * 0.012, max(0.0, ring) * (1.0 - life) + splashDot * 0.65);
+      }
+
+      void main() {
+        // Smooth radial/corridor/courtyard fade BEFORE terrain hills rise so outer edges NEVER show bright polygonal seams
+        float baseDist = min(
+          min(length(vWorldPos.xz - vec2(-64.0, 62.0)), length(vWorldPos.xz - vec2(64.0, -62.0))),
+          min(length(vWorldPos.xz - vec2(64.0, 62.0)), length(vWorldPos.xz - vec2(-64.0, -62.0)))
+        );
+        float courtyardMask = 1.0 - smoothstep(17.5, 26.8, baseDist);
+        float centerMask = 1.0 - smoothstep(10.0, 15.6, length(vWorldPos.xz));
+        float axisDist = min(abs(vWorldPos.x), abs(vWorldPos.z));
+        float diagDist = abs(vWorldPos.x + vWorldPos.z) * 0.70710678;
+        float corridorMask = max(
+          1.0 - smoothstep(3.5, 5.35, axisDist),
+          1.0 - smoothstep(3.7, 5.55, diagDist)
+        );
+        float flatZoneMask = max(max(courtyardMask, centerMask), corridorMask);
+        float borderFade = (1.0 - smoothstep(74.0, 90.0, max(abs(vWorldPos.x), abs(vWorldPos.z))))
+                         * (1.0 - smoothstep(82.0, 98.0, length(vWorldPos.xz)));
+        float zoneFade = flatZoneMask * borderFade;
+        if (zoneFade < 0.01) discard;
+
+        // World-space organic puddles + road-rut water channels
+        float n1 = fbm(vWorldPos.xz * 0.095 + vec2(2.1, -1.7));
+        float n2 = fbm(vWorldPos.xz * 0.25 - vec2(4.3, 3.8));
+        float field = n1 * 0.66 + n2 * 0.34;
+
+        float roadTrack = min(abs(abs(vWorldPos.x) - 2.1), abs(abs(vWorldPos.z) - 2.1));
+        float rutBoost = (1.0 - smoothstep(0.55, 2.75, roadTrack)) * 0.14;
+        float puddleMask = smoothstep(0.41, 0.58, field + rutBoost) * clamp(uWetness, 0.0, 1.0) * zoneFade;
+        if (puddleMask < 0.015) discard;
+
+        // Animated raindrop splash ripples perturb reflection UVs & add crisp water glint
+        vec3 ripA = rainRippleDelta(vWorldPos.xz, uTime);
+        vec3 ripB = rainRippleDelta(vWorldPos.xz * 1.43 + 11.4, uTime * 1.15);
+        vec2 rip = (ripA.xy + ripB.xy * 0.82) * puddleMask;
+        float ripHighlight = clamp((ripA.z + ripB.z * 0.75) * 0.45, 0.0, 1.0) * puddleMask;
+
+        // Crisp Schlick-inspired Fresnel (deep dark slate looking down, vivid mirror reflections at grazing FPS angles)
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        vec3 N = normalize(vec3(rip.x * 18.0, 1.0, rip.y * 18.0));
+        float ndv = max(dot(N, V), 0.001);
+        float fresnel = mix(0.16, 0.95, pow(max(1.0 - ndv, 0.0001), 2.35));
+
+        vec3 reflCol = vec3(0.018, 0.032, 0.052);
+        if (uReflectEnabled > 0.5 && vReflCoord.w > 0.001) {
+          vec2 projUv = clamp(vReflCoord.xy / vReflCoord.w + rip, vec2(0.004), vec2(0.996));
+          // Tight sub-texel filter keeps explosions, headlights, coils & sky reflections razor-sharp
+          vec2 texel = vec2(1.0 / 512.0, 1.0 / 256.0) * (0.45 + ndv * 0.55);
+          vec3 c0 = texture2D(tReflect, projUv).rgb;
+          vec3 c1 = texture2D(tReflect, clamp(projUv + vec2(texel.x, 0.0), 0.004, 0.996)).rgb;
+          vec3 c2 = texture2D(tReflect, clamp(projUv - vec2(texel.x, 0.0), 0.004, 0.996)).rgb;
+          vec3 c3 = texture2D(tReflect, clamp(projUv + vec2(0.0, texel.y), 0.004, 0.996)).rgb;
+          vec3 c4 = texture2D(tReflect, clamp(projUv - vec2(0.0, texel.y), 0.004, 0.996)).rgb;
+          vec3 rawRefl = c0 * 0.52 + (c1 + c2 + c3 + c4) * 0.12;
+          // Deepen dark sky reflection while amplifying bright combat/light reflections for crisp UE5 puddle contrast
+          float reflLum = dot(rawRefl, vec3(0.2126, 0.7152, 0.0722));
+          float gain = mix(0.88, 1.38, smoothstep(0.08, 0.65, reflLum));
+          reflCol = rawRefl * gain;
+        }
+
+        vec3 darkWaterBase = vec3(0.009, 0.014, 0.022);
+        vec3 finalCol = mix(darkWaterBase, reflCol, fresnel);
+        finalCol += (vec3(0.08, 0.16, 0.24) + reflCol * 0.42) * ripHighlight;
+        float alpha = puddleMask * mix(0.56, 0.92, fresnel);
+
+        gl_FragColor = vec4(finalCol, alpha);
+      }
+    `
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 25. v4.0 Machined Brushed Gunmetal + Carbon-Fiber Weave Rifle PBR (512x512)
+// ---------------------------------------------------------------------------
+
+export function createRiflePBRTextures(repeat = 1) {
+  if (!_cache.rifle) {
+    const size = 512;
+    const albedoC = createCanvas(size);
+    const roughC = createCanvas(size);
+    const aCtx = albedoC.getContext('2d');
+    const rCtx = roughC.getContext('2d');
+    const aImg = aCtx.createImageData(size, size);
+    const rImg = rCtx.createImageData(size, size);
+    const aU32 = IS_LITTLE_ENDIAN ? new Uint32Array(aImg.data.buffer) : null;
+    const rU32 = IS_LITTLE_ENDIAN ? new Uint32Array(rImg.data.buffer) : null;
+    const aData = aImg.data;
+    const rData = rImg.data;
+    const heights = _scratchHeights;
+
+    const macro = buildPeriodicNoiseField(128, 4, 3, 2501, 0.55);
+    const wearNoise = buildPeriodicNoiseField(128, 16, 2, 2539, 0.54);
+    const { i0: lx0, i1: lx1, t: ltx } = _lut128to512;
+
+    for (let y = 0; y < size; y++) {
+      const r0 = lx0[y] << 7;
+      const r1 = lx1[y] << 7;
+      const ty = ltx[y];
+      const rowOff = y << 9;
+      const localY = y & 127;
+      const cy = Math.abs(localY - 63.5);
+      const ySeam = localY < 2 || localY > 125;
+
+      for (let x = 0; x < size; x++) {
+        const idx = rowOff + x;
+        const x0 = lx0[x];
+        const x1 = lx1[x];
+        const tx = ltx[x];
+
+        const m0 = macro[r0 + x0] + (macro[r0 + x1] - macro[r0 + x0]) * tx;
+        const m = m0 + (macro[r1 + x0] + (macro[r1 + x1] - macro[r1 + x0]) * tx - m0) * ty;
+        const w0 = wearNoise[r0 + x0] + (wearNoise[r0 + x1] - wearNoise[r0 + x0]) * tx;
+        const wn = w0 + (wearNoise[r1 + x0] + (wearNoise[r1 + x1] - wearNoise[r1 + x0]) * tx - w0) * ty;
+
+        // Horizontal anisotropic CNC brushed gunmetal grain
+        let hb = Math.imul(x >> 3, 374761393) + Math.imul(y, 668265263) + 2609171;
+        hb = Math.imul(hb ^ (hb >>> 13), 1274126177);
+        const brush = ((hb ^ (hb >>> 16)) & 1023) * 0.0009775171 - 0.5;
+
+        const localX = x & 127;
+        const cx = Math.abs(localX - 63.5);
+        const xSeam = localX < 2 || localX > 125;
+        const octDist = Math.max(cx, cy, (cx + cy) * 0.72);
+
+        let r, g, b, roughVal, h;
+
+        if (octDist < 38.0) {
+          // Diagonal 2x2 twill carbon-fiber weave (8px pitch -> crisp diagonal herringbone relief)
+          const cellX = x >> 3;
+          const cellY = y >> 3;
+          const phase = (cellX + cellY) & 3;
+          const isWarp = phase < 2;
+          const fx = ((x & 7) + 0.5) * 0.125;
+          const fy = ((y & 7) + 0.5) * 0.125;
+          const across = isWarp ? fy : fx;
+          const along = isWarp ? fx : fy;
+          const arch = Math.sin(across * Math.PI);
+          const strand = 0.5 + 0.5 * Math.sin(across * Math.PI * 3.0);
+          const endShade = 0.78 + 0.22 * Math.sin(along * Math.PI);
+          const weaveLum = arch * endShade * (0.76 + 0.24 * strand);
+          const anisoBoost = isWarp ? 1.08 : 0.88;
+
+          r = 18 + weaveLum * 20 * anisoBoost + (m - 0.5) * 6;
+          g = 22 + weaveLum * 23 * anisoBoost + (m - 0.5) * 7;
+          b = 28 + weaveLum * 28 * anisoBoost + (m - 0.5) * 8;
+          h = 0.34 + arch * endShade * 0.20 + strand * 0.04;
+          roughVal = 148 - weaveLum * 54 + (isWarp ? -10 : 12);
+        } else if (octDist < 42.0) {
+          // Chamfered CNC pocket border with recessed groove & metallic edge wear
+          if (octDist < 39.4) {
+            r = 14; g = 17; b = 22;
+            h = 0.12;
+            roughVal = 205;
+          } else {
+            const edgeWear = wn > 0.36 ? Math.min(1.0, (wn - 0.36) * 2.2) : 0.0;
+            r = 58 + brush * 12 + edgeWear * 96;
+            g = 66 + brush * 13 + edgeWear * 104;
+            b = 78 + brush * 14 + edgeWear * 112;
+            h = 0.72;
+            roughVal = 92 - edgeWear * 44;
+          }
+        } else {
+          // Machined brushed anodized gunmetal steel frame
+          r = 39 + (m - 0.5) * 14 + brush * 16;
+          g = 46 + (m - 0.5) * 15 + brush * 18;
+          b = 56 + (m - 0.5) * 17 + brush * 20;
+          h = 0.62 + (m - 0.5) * 0.08 + brush * 0.07;
+          roughVal = 104 + (m - 0.5) * 28 - brush * 24;
+
+          // Panel boundary seam + adjacent gleaming bare-metal edge wear
+          if (xSeam || ySeam) {
+            r = 13; g = 16; b = 21;
+            h = 0.14;
+            roughVal = 214;
+          } else {
+            const dxPanel = localX < 64 ? localX : 127 - localX;
+            const dyPanel = localY < 64 ? localY : 127 - localY;
+            const borderDist = dxPanel < dyPanel ? dxPanel : dyPanel;
+            if (borderDist <= 6 && wn > 0.34) {
+              const band = 1.0 - (borderDist - 2) * 0.2;
+              const wear = Math.min(1.0, (wn - 0.34) * 2.4) * Math.max(0.0, band);
+              r += (178 - r) * wear * 0.86;
+              g += (192 - g) * wear * 0.86;
+              b += (208 - b) * wear * 0.86;
+              roughVal = roughVal * (1.0 - wear * 0.65) + 42 * (wear * 0.65);
+            }
+          }
+        }
+
+        heights[idx] = h < 0 ? 0 : h > 1 ? 1 : h;
+
+        const r8 = r < 8 ? 8 : r > 230 ? 230 : (r + 0.5) | 0;
+        const g8 = g < 10 ? 10 : g > 235 ? 235 : (g + 0.5) | 0;
+        const b8 = b < 12 ? 12 : b > 242 ? 242 : (b + 0.5) | 0;
+        const rb = roughVal < 36 ? 36 : roughVal > 235 ? 235 : (roughVal + 0.5) | 0;
+
+        if (aU32) {
+          aU32[idx] = 0xff000000 | (b8 << 16) | (g8 << 8) | r8;
+          rU32[idx] = 0xff000000 | (rb << 16) | (rb << 8) | rb;
+        } else {
+          const p = idx << 2;
+          aData[p] = r8; aData[p + 1] = g8; aData[p + 2] = b8; aData[p + 3] = 255;
+          rData[p] = rb; rData[p + 1] = rb; rData[p + 2] = rb; rData[p + 3] = 255;
+        }
+      }
+    }
+
+    // Recessed hex/Torx fasteners at modular frame corners + subtle battle wear scratches
+    const pins = [11, 116];
+    for (let py = 0; py < size; py += 128) {
+      for (let px = 0; px < size; px += 128) {
+        for (const oy0 of pins) {
+          for (const ox0 of pins) {
+            const rx = px + ox0;
+            const ry = py + oy0;
+            for (let dy = -4; dy <= 4; dy++) {
+              for (let dx = -4; dx <= 4; dx++) {
+                const d2 = dx * dx + dy * dy;
+                if (d2 > 14) continue;
+                const idx = (((ry + dy) & 511) << 9) + ((rx + dx) & 511);
+                const isSocket = d2 <= 4;
+                const val = isSocket ? 16 : 96;
+                const rVal = isSocket ? 210 : 58;
+                heights[idx] = isSocket ? 0.12 : 0.88;
+                if (aU32) {
+                  aU32[idx] = 0xff000000 | ((val + 14) << 16) | ((val + 6) << 8) | val;
+                  rU32[idx] = 0xff000000 | (rVal << 16) | (rVal << 8) | rVal;
+                } else {
+                  const p = idx << 2;
+                  aData[p] = val; aData[p + 1] = val + 6; aData[p + 2] = val + 14; aData[p + 3] = 255;
+                  rData[p] = rVal; rData[p + 1] = rVal; rData[p + 2] = rVal; rData[p + 3] = 255;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Crisp metallic wear scratches across brushed metal edges
+    for (let i = 0; i < 28; i++) {
+      const sx = hash2i(i, 7, 2617) * size;
+      const sy = hash2i(i, 13, 2621) * size;
+      const len = 14 + hash2i(i, 19, 2633) * 44;
+      const ang = (hash2i(i, 23, 2647) - 0.5) * 1.1;
+      const dx = Math.cos(ang);
+      const dy = Math.sin(ang);
+      const steps = Math.ceil(len * 1.2);
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        const px = Math.round(sx + dx * len * t) & 511;
+        const py = Math.round(sy + dy * len * t) & 511;
+        const w = Math.sin(t * Math.PI) * 0.82;
+        if (w < 0.08) continue;
+        const idx = (py << 9) + px;
+        heights[idx] = Math.max(0.06, heights[idx] - w * 0.12);
+        const rVal = 44;
+        if (aU32) {
+          const cur = aU32[idx];
+          const cr = Math.min(220, ((cur & 255) + (186 - (cur & 255)) * w) | 0);
+          const cg = Math.min(225, (((cur >> 8) & 255) + (198 - ((cur >> 8) & 255)) * w) | 0);
+          const cb = Math.min(232, (((cur >> 16) & 255) + (212 - ((cur >> 16) & 255)) * w) | 0);
+          aU32[idx] = 0xff000000 | (cb << 16) | (cg << 8) | cr;
+          rU32[idx] = 0xff000000 | (rVal << 16) | (rVal << 8) | rVal;
+        }
+      }
+    }
+
+    aCtx.putImageData(aImg, 0, 0);
+    rCtx.putImageData(rImg, 0, 0);
+    const normC = heightToNormalCanvas(heights, size, 3.4);
+    _cache.rifle = { albedoC, normC, roughC };
+  }
+
+  return {
+    map: makeTexture(_cache.rifle.albedoC, true, repeat),
+    normalMap: makeTexture(_cache.rifle.normC, false, repeat),
+    roughnessMap: makeTexture(_cache.rifle.roughC, false, repeat)
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 26. v4.0 Multi-Octave FBM Turbulent Swirling Soot Smoke Sprite (256x256)
+// ---------------------------------------------------------------------------
+
+export function createTurbulentSmokeTexture() {
+  if (!_cache.turbulentSmoke) {
+    const size = 256;
+    const c = createCanvas(size);
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(size, size);
+    const u32 = IS_LITTLE_ENDIAN ? new Uint32Array(img.data.buffer) : null;
+    const d = img.data;
+
+    const fbmLow = buildPeriodicNoiseField(128, 4, 4, 2707, 0.56);
+    const fbmMid = buildPeriodicNoiseField(128, 8, 4, 2749, 0.54);
+    const fbmFine = buildPeriodicNoiseField(128, 18, 3, 2791, 0.52);
+    const { i0: lx0, i1: lx1, t: ltx } = _lut128to256;
+    const invHalf = 2.0 / size;
+
+    for (let y = 0; y < size; y++) {
+      const ny = y * invHalf - 1.0;
+      const r0 = lx0[y] << 7;
+      const r1 = lx1[y] << 7;
+      const ty = ltx[y];
+      const rowOff = y << 8;
+
+      for (let x = 0; x < size; x++) {
+        const nx = x * invHalf - 1.0;
+        const rad2 = nx * nx + ny * ny;
+        if (rad2 >= 0.9409) continue;
+
+        const rad = Math.sqrt(rad2);
+        const x0 = lx0[x];
+        const x1 = lx1[x];
+        const tx = ltx[x];
+
+        const a0 = fbmLow[r0 + x0] + (fbmLow[r0 + x1] - fbmLow[r0 + x0]) * tx;
+        const nLow = a0 + (fbmLow[r1 + x0] + (fbmLow[r1 + x1] - fbmLow[r1 + x0]) * tx - a0) * ty;
+
+        const b0 = fbmMid[r0 + x0] + (fbmMid[r0 + x1] - fbmMid[r0 + x0]) * tx;
+        const nMid = b0 + (fbmMid[r1 + x0] + (fbmMid[r1 + x1] - fbmMid[r1 + x0]) * tx - b0) * ty;
+
+        const c0 = fbmFine[r0 + x0] + (fbmFine[r0 + x1] - fbmFine[r0 + x0]) * tx;
+        const nFine = c0 + (fbmFine[r1 + x0] + (fbmFine[r1 + x1] - fbmFine[r1 + x0]) * tx - c0) * ty;
+
+        // Curl-like rotational swirl + multi-octave domain warp for ragged fractal billows
+        const swirlAng = (1.0 - Math.min(1.0, rad)) * 0.72 + (nLow - 0.5) * 1.1;
+        const cs = Math.cos(swirlAng);
+        const sn = Math.sin(swirlAng);
+        const sx = (nx * cs - ny * sn) * 0.5 + 0.5 + (nLow - 0.5) * 0.34;
+        const sy = (nx * sn + ny * cs) * 0.5 + 0.5 + (nMid - 0.5) * 0.34;
+        const wix = Math.floor(sx * 128.0) & 127;
+        const wiy = Math.floor(sy * 128.0) & 127;
+        const nSwirl = fbmMid[(wiy << 7) + wix];
+
+        const ridged = 1.0 - Math.abs(nSwirl * 2.0 - 1.0);
+        const billow = ridged * 0.58 + (1.0 - Math.abs(nFine * 2.0 - 1.0)) * 0.42;
+
+        // Ragged fractal edge silhouette (NOT a smooth radial gradient circle)
+        const raggedDist = rad - (nLow - 0.46) * 0.44 - (nSwirl - 0.5) * 0.24 - (nFine - 0.5) * 0.14;
+        let tShape = (raggedDist - 0.14) * 1.724;
+        tShape = tShape <= 0 ? 0 : tShape >= 1 ? 1 : tShape * tShape * (3 - 2 * tShape);
+        const coreMask = 1.0 - tShape;
+
+        let tBorder = (rad - 0.72) * 4.0;
+        tBorder = tBorder <= 0 ? 0 : tBorder >= 1 ? 1 : tBorder * tBorder * (3 - 2 * tBorder);
+        const safetyFade = 1.0 - tBorder;
+
+        const wispDensity = coreMask * (0.58 + billow * 0.54 + (nLow - 0.5) * 0.24);
+        const ca = Math.min(246, (wispDensity * safetyFade * 246 + 0.5) | 0);
+        if (ca <= 2) continue;
+
+        // Dense dark charcoal soot interior with rich internal swirling billow shading
+        let shade = 0.34 - ny * 0.22 - nx * 0.10 + (billow - 0.5) * 0.58 + (nFine - 0.5) * 0.28 + (1.0 - coreMask) * 0.14;
+        if (shade < 0) shade = 0; else if (shade > 1) shade = 1;
+        const lum = 28 + shade * 116;
+        const cr = (lum * 0.94) | 0;
+        const cg = (lum * 0.99) | 0;
+        const cb = (lum * 1.08) | 0;
+
+        const idx = rowOff + x;
+        if (u32) u32[idx] = (ca << 24) | (cb << 16) | (cg << 8) | cr;
+        else { const p = idx << 2; d[p] = cr; d[p + 1] = cg; d[p + 2] = cb; d[p + 3] = ca; }
+      }
+    }
+
+    ctx.putImageData(img, 0, 0);
+    _cache.turbulentSmoke = c;
+  }
+
+  return makeSpriteTexture(_cache.turbulentSmoke, true);
+}
+
+// ---------------------------------------------------------------------------
+// 27. v4.0 Photographic Fiery Radial Star Muzzle Flame Sprite (256x256)
+// ---------------------------------------------------------------------------
+
+export function createMuzzleFlameTexture() {
+  if (!_cache.muzzleFlame) {
+    const size = 256;
+    const c = createCanvas(size);
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(size, size);
+    const u32 = IS_LITTLE_ENDIAN ? new Uint32Array(img.data.buffer) : null;
+    const d = img.data;
+
+    const fbmA = buildPeriodicNoiseField(128, 6, 4, 2803, 0.56);
+    const fbmB = buildPeriodicNoiseField(128, 16, 3, 2851, 0.54);
+    const { i0: lx0, i1: lx1, t: ltx } = _lut128to256;
+    const invHalf = 2.0 / size;
+
+    for (let y = 0; y < size; y++) {
+      const ny = y * invHalf - 1.0;
+      const r0 = lx0[y] << 7;
+      const r1 = lx1[y] << 7;
+      const ty = ltx[y];
+      const rowOff = y << 8;
+
+      for (let x = 0; x < size; x++) {
+        const nx = x * invHalf - 1.0;
+        const rad2 = nx * nx + ny * ny;
+        if (rad2 >= 0.9216) continue;
+
+        const rad = Math.sqrt(rad2);
+        const x0 = lx0[x];
+        const x1 = lx1[x];
+        const tx = ltx[x];
+
+        const a0 = fbmA[r0 + x0] + (fbmA[r0 + x1] - fbmA[r0 + x0]) * tx;
+        const nA = a0 + (fbmA[r1 + x0] + (fbmA[r1 + x1] - fbmA[r1 + x0]) * tx - a0) * ty;
+
+        const b0 = fbmB[r0 + x0] + (fbmB[r0 + x1] - fbmB[r0 + x0]) * tx;
+        const nB = b0 + (fbmB[r1 + x0] + (fbmB[r1 + x1] - fbmB[r1 + x0]) * tx - b0) * ty;
+
+        const theta = Math.atan2(ny, nx);
+        const angTurb = theta + (nA - 0.5) * 0.42 + (nB - 0.5) * 0.22;
+
+        // Multi-arm jagged fiery plasma star tongues (zero geometric polygon triangles!)
+        const arm6 = Math.pow(0.5 + 0.5 * Math.cos(angTurb * 6.0 + 0.35), 2.5);
+        const arm5 = Math.pow(0.5 + 0.5 * Math.cos(angTurb * 5.0 - 1.25), 3.4) * 0.74;
+        const arm13 = Math.pow(0.5 + 0.5 * Math.cos(theta * 13.0 + (nB - 0.5) * 1.6), 5.0) * 0.38;
+        const reach = 0.22 + Math.min(1.0, arm6 + arm5 * 0.68 + arm13) * 0.66;
+
+        const rWarped = rad / reach + (nB - 0.5) * 0.28 + (nA - 0.5) * 0.16;
+        let tTongue = (rWarped - 0.06) * 1.0417;
+        tTongue = tTongue <= 0 ? 0 : tTongue >= 1 ? 1 : tTongue * tTongue * (3 - 2 * tTongue);
+
+        const tongueFlame = (1.0 - tTongue) * (0.76 + nA * 0.36);
+        const whiteCore = Math.exp(-rad2 * 24.0) * 1.25;
+        const softGlow = Math.exp(-rad2 * 5.6) * 0.36;
+
+        // Subtle high-velocity muzzle sparks inside flame channels
+        let hs = Math.imul(x, 374761393) + Math.imul(y, 668265263) + 291103;
+        hs = Math.imul(hs ^ (hs >>> 13), 1274126177);
+        const spk = ((hs ^ (hs >>> 16)) & 1023) > 1012 && rad < 0.86 && tongueFlame > 0.16 ? 0.55 : 0.0;
+
+        let tEdge = (rad - 0.64) * 3.125;
+        tEdge = tEdge <= 0 ? 0 : tEdge >= 1 ? 1 : tEdge * tEdge * (3 - 2 * tEdge);
+        const quadFeather = 1.0 - tEdge;
+
+        let energy = (tongueFlame + whiteCore + softGlow + spk) * quadFeather;
+        if (energy <= 0.01) continue;
+        if (energy > 1.0) energy = 1.0;
+
+        // Blazing white-hot core -> incandescent yellow-gold -> jagged fiery orange tongues -> soft crimson-orange glow
+        let r, g, b;
+        if (energy > 0.78) {
+          const t = (energy - 0.78) * 4.545;
+          r = 255;
+          g = (228 + t * 27) | 0;
+          b = (128 + t * 118) | 0;
+        } else if (energy > 0.44) {
+          const t = (energy - 0.44) * 2.941;
+          r = 255;
+          g = (118 + t * 110) | 0;
+          b = (16 + t * 112) | 0;
+        } else if (energy > 0.16) {
+          const t = (energy - 0.16) * 3.571;
+          r = (205 + t * 50) | 0;
+          g = (42 + t * 76) | 0;
+          b = (4 + t * 12) | 0;
+        } else {
+          const t = energy * 6.25;
+          r = (115 + t * 90) | 0;
+          g = (18 + t * 24) | 0;
+          b = 2;
+        }
+
+        const ca = Math.min(255, (Math.pow(energy, 0.82) * quadFeather * 255 + 0.5) | 0);
+        if (ca <= 1) continue;
+
+        const idx = rowOff + x;
+        if (u32) u32[idx] = (ca << 24) | (b << 16) | (g << 8) | r;
+        else { const p = idx << 2; d[p] = r; d[p + 1] = g; d[p + 2] = b; d[p + 3] = ca; }
+      }
+    }
+
+    ctx.putImageData(img, 0, 0);
+    _cache.muzzleFlame = c;
+  }
+
+  return makeSpriteTexture(_cache.muzzleFlame, true);
 }

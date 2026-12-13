@@ -76,6 +76,7 @@ export class VasfrontSimulation {
       this.placeBuilding(fid, 'power', sp.x + 12, sp.z - 4, false, true);
       this.spawnUnit(fid, 'heavy_tank', sp.x - 7, sp.z + 10);
       this.spawnUnit(fid, 'recon', sp.x + 6, sp.z + 11);
+      this.spawnUnit(fid, 'infantry_squad', sp.x + 11, sp.z + 5);
       this.spawnUnit(fid, 'harvester', sp.x - 11, sp.z - 6);
     });
 
@@ -266,6 +267,9 @@ export class VasfrontSimulation {
       cargo: 0,
       carryCapacity: def.carryCapacity || 0,
       harvesterState: 'to_ore',
+      // Infantry / FPS ammo
+      ammo: def.magSize || 0,
+      magSize: def.magSize || 0,
       // M2 Veterancy & Tactical buffs
       xp: 0,
       stars: 0,
@@ -374,16 +378,29 @@ export class VasfrontSimulation {
     if (!unit || !unit.alive || unit.cooldown > 0 || !unit.projectileType) return false;
     const speedFactor = unit.stars >= 2 ? 0.85 : 1.0;
     unit.cooldown = unit.fireRate * speedFactor;
-    unit.recoilOffset = 0.65;
+    unit.recoilOffset = unit.projectileType === 'bullet' ? 0.25 : 0.65;
+
+    if (unit.magSize > 0) {
+      unit.ammo = Math.max(0, (unit.ammo ?? unit.magSize) - 1);
+      if (unit.ammo <= 0) {
+        unit.ammo = unit.magSize;
+        unit.cooldown = Math.max(unit.cooldown, 0.55);
+      }
+    }
 
     const gy = this.world.getHeightAt(unit.x, unit.z);
-    const startY = (unit.isAir ? gy + unit.altitude : gy + 1.55);
+    const startY = unit.isAir ? gy + unit.altitude : unit.type === 'infantry_squad' ? gy + 1.56 : gy + 1.55;
     const dx = Math.sin(unit.turretYaw) * Math.cos(aimPitch);
     const dy = Math.sin(aimPitch);
     const dz = Math.cos(unit.turretYaw) * Math.cos(aimPitch);
 
     const vetBonus = 1 + unit.stars * 0.18;
     const dmg = Math.round(unit.damage * 1.25 * vetBonus);
+    const isTank = unit.type === 'heavy_tank';
+    const customFx = unit.faction === this.playerFaction && this.muzzleFxColorHex !== 0xffa726;
+    const projColor = isTank
+      ? (customFx ? this.muzzleFxColorHex : 0xffcc66)
+      : (unit.faction === this.playerFaction ? this.muzzleFxColorHex : 0xffaa00);
 
     this.projectiles.push({
       alive: true,
@@ -391,9 +408,9 @@ export class VasfrontSimulation {
       faction: unit.faction,
       teamGroup: unit.teamGroup,
       type: unit.projectileType,
-      x: unit.x + dx * 2.1,
-      y: startY + dy * 1.2,
-      z: unit.z + dz * 2.1,
+      x: unit.x + dx * (isTank ? 3.5 : 2.1),
+      y: startY + dy * (isTank ? 1.4 : 1.2),
+      z: unit.z + dz * (isTank ? 3.5 : 2.1),
       vx: dx * unit.projectileSpeed,
       vy: dy * unit.projectileSpeed,
       vz: dz * unit.projectileSpeed,
@@ -402,19 +419,98 @@ export class VasfrontSimulation {
       age: 0,
       maxAge: 2.2,
       fromFps: true,
-      colorHex: unit.faction === this.playerFaction ? this.muzzleFxColorHex : 0xffaa00
+      colorHex: projColor
     });
 
-    this.spawnParticles(unit.x + dx * 3.1, startY + 0.12, unit.z + dz * 3.1, 8, this.muzzleFxColorHex, 1.05, 'muzzle');
-    this.entities.spawnSmoke?.(unit.x + dx * 3.2, startY + 0.1, unit.z + dz * 3.2, 2, 0.72, 0.35);
-    this.entities.spawnFlashLight?.(unit.x + dx * 3.2, startY + 0.4, unit.z + dz * 3.2, this.muzzleFxColorHex, 16, 0.18, 28);
-
-    if (unit.projectileType === 'rocket') audioEngine.playRocket(unit.x, startY, unit.z);
-    else if (unit.projectileType === 'autocannon') audioEngine.playAutocannon(unit.x, startY, unit.z);
-    else audioEngine.playCannon(unit.x, startY, unit.z, true);
-
-    nativeBridge.vibrate(unit.projectileType === 'rocket' ? 'missile' : 'cannon');
+    if (unit.projectileType === 'bullet') {
+      this.spawnParticles(unit.x + dx * 3.8, startY - 0.06, unit.z + dz * 3.8, 3, this.muzzleFxColorHex, 0.40, 'spark');
+      this.entities.spawnSmoke?.(unit.x + dx * 4.0, startY - 0.06, unit.z + dz * 4.0, 1, 0.35, 0.16);
+      this.entities.spawnFlashLight?.(unit.x + dx * 3.2, startY + 0.1, unit.z + dz * 3.2, 0xffaa44, 8, 0.10, 16);
+      audioEngine.playAutocannon(unit.x, startY, unit.z);
+      nativeBridge.vibrate('hit');
+    } else if (isTank) {
+      this._spawnTankCannonBlast(unit, dx, dy, dz, startY, true);
+      audioEngine.playCannon(unit.x, startY, unit.z, true);
+      nativeBridge.vibrate('cannon');
+    } else {
+      this.spawnParticles(unit.x + dx * 3.1, startY + 0.12, unit.z + dz * 3.1, 8, this.muzzleFxColorHex, 1.15, 'muzzle');
+      this.entities.spawnSmoke?.(unit.x + dx * 3.2, startY + 0.1, unit.z + dz * 3.2, 2, 0.72, 0.35);
+      this.entities.spawnFlashLight?.(unit.x + dx * 3.2, startY + 0.4, unit.z + dz * 3.2, this.muzzleFxColorHex, 18, 0.20, 32);
+      if (unit.projectileType === 'rocket') audioEngine.playRocket(unit.x, startY, unit.z);
+      else if (unit.projectileType === 'autocannon') audioEngine.playAutocannon(unit.x, startY, unit.z);
+      else audioEngine.playCannon(unit.x, startY, unit.z, true);
+      nativeBridge.vibrate(unit.projectileType === 'rocket' ? 'missile' : 'cannon');
+    }
     return true;
+  }
+
+  _spawnTankCannonBlast(u, dirX, dirY, dirZ, baseY, isFps = false) {
+    const mx = u.x + dirX * 3.55;
+    const my = baseY + (isFps ? 0.06 : 0.16) + dirY * 0.8;
+    const mz = u.z + dirZ * 3.55;
+    const customFx = u.faction === this.playerFaction && this.muzzleFxColorHex !== 0xffa726;
+    const coreColor = customFx ? 0xfff8ea : 0xfff3cf;
+    const outerColor = customFx ? this.muzzleFxColorHex : 0xff7b1c;
+    const midColor = customFx ? this.muzzleFxColorHex : 0xffaa38;
+
+    // Blazing horizontal multi-stage cannon blast plume along barrel axis
+    for (let s = 0; s < 5; s++) {
+      const forwardDist = s * 0.78;
+      const blastCol = s === 0 ? coreColor : s <= 2 ? midColor : outerColor;
+      const count = s === 0 ? 4 : 2;
+      const scale = 1.48 - s * 0.18;
+      for (let c = 0; c < count; c++) {
+        const p = this.particles[this.particleCursor];
+        this.particleCursor = (this.particleCursor + 1) % this.particles.length;
+        p.alive = true;
+        p.age = 0;
+        p.colorHex = blastCol;
+        p.rot = Math.random() * Math.PI * 2;
+        p.rotSpeed = (Math.random() - 0.5) * 4.2;
+        const spread = 0.26 * scale;
+        p.x = mx + dirX * forwardDist + (Math.random() - 0.5) * spread;
+        p.y = my + dirY * forwardDist * 0.55 + (Math.random() - 0.5) * spread * 0.65;
+        p.z = mz + dirZ * forwardDist + (Math.random() - 0.5) * spread;
+        const fwdSpeed = 16.5 - s * 1.9 + Math.random() * 4.5;
+        p.vx = dirX * fwdSpeed + (Math.random() - 0.5) * 2.8;
+        p.vy = dirY * fwdSpeed * 0.6 + (Math.random() - 0.2) * 1.4;
+        p.vz = dirZ * fwdSpeed + (Math.random() - 0.5) * 2.8;
+        p.life = 0.15 + Math.random() * 0.11;
+        p.size = (0.95 + Math.random() * 0.55) * scale;
+        p.drag = 4.2;
+        p.gravity = -1.2;
+        p.growRate = 0.88;
+      }
+    }
+
+    // Horizontal forward blast sparks
+    for (let i = 0; i < 6; i++) {
+      const p = this.particles[this.particleCursor];
+      this.particleCursor = (this.particleCursor + 1) % this.particles.length;
+      p.alive = true;
+      p.age = 0;
+      p.colorHex = i % 2 === 0 ? 0xffe49e : outerColor;
+      p.rot = Math.random() * Math.PI * 2;
+      p.rotSpeed = (Math.random() - 0.5) * 6.0;
+      p.x = mx + (Math.random() - 0.5) * 0.3;
+      p.y = my + (Math.random() - 0.5) * 0.25;
+      p.z = mz + (Math.random() - 0.5) * 0.3;
+      const sparkSpd = 22 + Math.random() * 14;
+      p.vx = dirX * sparkSpd + (Math.random() - 0.5) * 6.0;
+      p.vy = dirY * sparkSpd * 0.5 + 1.5 + Math.random() * 4.5;
+      p.vz = dirZ * sparkSpd + (Math.random() - 0.5) * 6.0;
+      p.life = 0.22 + Math.random() * 0.22;
+      p.size = 0.34 + Math.random() * 0.28;
+      p.drag = 1.4;
+      p.gravity = -14.0;
+      p.growRate = -0.30;
+    }
+
+    // Billowing dark breech/mantlet & muzzle soot clouds
+    this.entities.spawnSmoke?.(u.x + dirX * 1.7, my + 0.22, u.z + dirZ * 1.7, 3, 1.05, 0.58);
+    this.entities.spawnSmoke?.(mx + dirX * 1.3, my + 0.14, mz + dirZ * 1.3, 4, 1.25, 0.68);
+    // Warm intense muzzle flash PointLight illuminating nearby wet puddles
+    this.entities.spawnFlashLight?.(mx + dirX * 1.0, my + 0.4, mz + dirZ * 1.0, 0xff8c22, 28, 0.25, 42);
   }
 
   spawnOrderPulse(x, z, colorHex) {
@@ -532,7 +628,7 @@ export class VasfrontSimulation {
             b.cooldown = b.fireRate;
             const by = this.world.getHeightAt(b.x, b.z) + 9.45;
             const ty = this.world.getHeightAt(target.x, target.z) + 1.5;
-            this.entities.spawnTeslaBolt(b.x, by, b.z, target.x, ty, target.z, 0x38f2ff, 0.34);
+            this.entities.spawnTeslaBolt(b.x, by, b.z, target.x, ty, target.z, 0x66f0ff, 0.34);
             this.spawnParticles(target.x, ty, target.z, 9, 0x38f2ff, 1.05);
             audioEngine.playTesla(b.x, by, b.z);
             this._applyDamage(target, b.damage, b.faction, null);
@@ -758,34 +854,47 @@ export class VasfrontSimulation {
     const dy = ty - sy;
     const dz = target.z - u.z;
     const len = Math.max(0.1, Math.hypot(dx, dy, dz));
+    const dirX = dx / len;
+    const dirY = dy / len;
+    const dirZ = dz / len;
 
     const vetBonus = 1 + u.stars * 0.16;
+    const isTank = u.type === 'heavy_tank';
+    const customFx = u.faction === this.playerFaction && this.muzzleFxColorHex !== 0xffa726;
+    const tracerColor = isTank
+      ? (customFx ? this.muzzleFxColorHex : 0xffcc66)
+      : (u.faction === this.playerFaction ? this.muzzleFxColorHex : FACTIONS[u.faction].colorInt);
+
     this.projectiles.push({
       alive: true,
       ownerUnitId: u.id,
       faction: u.faction,
       teamGroup: u.teamGroup,
       type: u.projectileType,
-      x: u.x + (dx / len) * 2.0,
+      x: u.x + dirX * (isTank ? 3.5 : 2.0),
       y: sy,
-      z: u.z + (dz / len) * 2.0,
-      vx: (dx / len) * u.projectileSpeed,
-      vy: (dy / len) * u.projectileSpeed + (u.projectileType === 'shell' ? 2.8 : 0),
-      vz: (dz / len) * u.projectileSpeed,
+      z: u.z + dirZ * (isTank ? 3.5 : 2.0),
+      vx: dirX * u.projectileSpeed,
+      vy: dirY * u.projectileSpeed + (u.projectileType === 'shell' ? 2.8 : 0),
+      vz: dirZ * u.projectileSpeed,
       damage: Math.round(u.damage * vetBonus),
       splash: u.splash,
       age: 0,
       maxAge: 2.2,
       fromFps: false,
-      colorHex: u.faction === this.playerFaction ? this.muzzleFxColorHex : FACTIONS[u.faction].colorInt
+      colorHex: tracerColor
     });
 
-    this.spawnParticles(u.x + (dx / len) * 2.8, sy + 0.15, u.z + (dz / len) * 2.8, 5, 0xffaa33, 0.85, 'muzzle');
-    this.entities.spawnSmoke?.(u.x + (dx / len) * 2.9, sy + 0.12, u.z + (dz / len) * 2.9, 1, 0.55, 0.25);
-    this.entities.spawnFlashLight?.(u.x + (dx / len) * 2.8, sy + 0.4, u.z + (dz / len) * 2.8, 0xff9933, 9, 0.14, 20);
+    if (isTank) {
+      this._spawnTankCannonBlast(u, dirX, dirY, dirZ, sy, false);
+    } else {
+      this.spawnParticles(u.x + dirX * 2.5, sy + 0.12, u.z + dirZ * 2.5, 5, 0xffaa33, 0.82, 'muzzle');
+      this.entities.spawnSmoke?.(u.x + dirX * 2.6, sy + 0.10, u.z + dirZ * 2.6, 1, 0.52, 0.24);
+      this.entities.spawnFlashLight?.(u.x + dirX * 2.5, sy + 0.4, u.z + dirZ * 2.5, 0xff9933, 9, 0.14, 20);
+    }
 
     if (u.projectileType === 'rocket') audioEngine.playRocket(u.x, sy, u.z);
-    else if (u.projectileType === 'autocannon') audioEngine.playAutocannon(u.x, sy, u.z);
+    else if (u.projectileType === 'autocannon' || u.projectileType === 'bullet') audioEngine.playAutocannon(u.x, sy, u.z);
     else audioEngine.playCannon(u.x, sy, u.z, false);
   }
 

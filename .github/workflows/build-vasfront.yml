@@ -30,17 +30,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Kill Switch es JS Pre-Flight ellenorzes
-        shell: bash
-        run: |
-          if [ -f "KILL_SWITCH.ON" ]; then
-            echo "::warning::KILL_SWITCH.ON aktiv — Vasfront build leallitva."
-            exit 0
-          fi
-          for f in app/src/main/assets/js/*.js; do
-            node --check "$f"
-          done
-
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:

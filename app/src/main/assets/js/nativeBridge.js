@@ -1,4 +1,4 @@
-// Vasfront (alfa) 1.3 — Safe Kotlin-JS Haptic, Storage & Commercial Monetization Bridge (0 PII)
+// Vasfront 4.0 — Safe Kotlin-JS Haptic, Storage & Commercial Monetization Bridge (0 PII)
 const STORAGE_KEY = 'vasfront_profile_v1';
 
 export const nativeBridge = {
@@ -135,6 +135,6 @@ export const nativeBridge = {
     } catch {
       // Fallback
     }
-    return { platform: 'web', versionName: '2.0', versionCode: 20000, piiCollected: false };
+    return { platform: 'web', versionName: '4.0', versionCode: 40000, piiCollected: false };
   }
 };

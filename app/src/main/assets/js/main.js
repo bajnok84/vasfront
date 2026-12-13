@@ -34,7 +34,7 @@ async function bootVasfront() {
 
   const canvas = document.getElementById('game-canvas');
   const rendererObj = new VasfrontRenderer(canvas);
-  const world = new BattlefieldWorld(rendererObj.scene);
+  const world = new BattlefieldWorld(rendererObj.scene, rendererObj);
   const entities = new EntityRenderer(rendererObj.scene, world);
 
   let hud = null;
@@ -192,6 +192,13 @@ async function bootVasfront() {
       const u = sim.getPrimarySelectedCombatUnit();
       return u ? controls.enterFps(u) : false;
     },
+    enterFpsOnUnit: (unitOrType) => {
+      const u = (typeof unitOrType === 'string' || typeof unitOrType === 'number')
+        ? sim.units.find((x) => x.alive && x.faction === sim.playerFaction && (x.id === unitOrType || x.type === unitOrType))
+        : unitOrType;
+      return u ? controls.enterFps(u) : false;
+    },
+    showMissionBanner: (visible = true) => hud.showMissionBanner(visible),
     exitFps: () => controls.exitFps(),
     fpsFire: () => controls.triggerFpsFire(),
     setQuality: (q) => rendererObj.setQuality(q),
