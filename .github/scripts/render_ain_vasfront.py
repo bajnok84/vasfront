@@ -11,6 +11,9 @@ import shutil
 import subprocess
 import tempfile
 import textwrap
+import time
+import sys
+import urllib.request
 from pathlib import Path
 
 
@@ -126,6 +129,51 @@ def media_duration(path: Path) -> float:
     return float(output.stdout.strip())
 
 
+def find_chromium() -> str | None:
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
+        binary = shutil.which(name)
+        if binary:
+            return binary
+    return None
+
+
+def capture_game_frame(
+    server: subprocess.Popen[bytes],
+    chrome: str,
+    output: Path,
+    width: int,
+    height: int,
+    mode: str,
+) -> bool:
+    del server
+    url = f"http://127.0.0.1:4173/index.html?promo={mode}"
+    command = [
+        "timeout",
+        "60",
+        chrome,
+        "--headless=new",
+        "--enable-unsafe-swiftshader",
+        "--no-sandbox",
+        "--hide-scrollbars",
+        f"--window-size={width},{height}",
+        "--virtual-time-budget=8000",
+        "--run-all-compositor-stages-before-draw",
+        f"--screenshot={output}",
+        url,
+    ]
+    try:
+        subprocess.run(
+            command,
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=70,
+        )
+    except subprocess.TimeoutExpired:
+        return False
+    return output.is_file() and output.stat().st_size > 1000
+
+
 def srt_time(seconds: float) -> str:
     milliseconds = round(seconds * 1000)
     hours, milliseconds = divmod(milliseconds, 3_600_000)
@@ -155,57 +203,81 @@ def build_scene(
     width: int,
     height: int,
     frame_count: int,
+    background: Path | None = None,
 ) -> None:
     title_file = work_dir / f"title-{index}.txt"
     title_file.write_text(title, encoding="utf-8")
     duration = frame_count / FPS
     font = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
     landscape = width > height
-    title_size = 82 if landscape else 74
-    label_size = 28 if landscape else 30
+    title_size = 82 if landscape else 46
+    label_size = 28 if landscape else 20
     title_y = "h*0.39" if landscape else "h*0.36"
     label_y = "h*0.08"
     counter_y = "h*0.88"
+    if background is not None and background.is_file():
+        scene_source = [
+            "-i",
+            str(background),
+        ]
+        base_filters = (
+            "scale=iw:ih,"
+            f"drawbox=x=0:y=0:w=iw:h=ih:color={PALETTE[0]}@0.20:t=fill,"
+            f"drawbox=x=0:y=0:w=iw:h=12:color={PALETTE[1]}:t=fill,"
+            f"drawbox=x=0:y=ih-16:w=iw:h=16:color={PALETTE[2]}:t=fill,"
+            f"drawbox=x=0:y=ih*0.19+10*sin(t*1.5):w=iw:h=3:color={PALETTE[1]}@0.45:t=fill,"
+        )
+    else:
+        scene_source = []
+        base_filters = (
+            f"drawbox=x=0:y=0:w=iw:h=12:color={PALETTE[1]}:t=fill,"
+            f"drawbox=x=0:y=ih-16:w=iw:h=16:color={PALETTE[2]}:t=fill,"
+            f"drawbox=x=0:y=ih*0.19+10*sin(t*1.5):w=iw:h=3:color={PALETTE[1]}@0.45:t=fill,"
+            f"drawbox=x=iw*0.08:y=ih*0.25:w=iw*0.84:h=ih*0.45:color=0x121822@0.92:t=fill,"
+            f"drawbox=x=iw*0.08:y=ih*0.25:w=iw*0.015:h=ih*0.45:color={PALETTE[2]}:t=fill,"
+        )
     filters = (
-        f"drawbox=x=0:y=0:w=iw:h=12:color={PALETTE[1]}:t=fill,"
-        f"drawbox=x=0:y=ih-16:w=iw:h=16:color={PALETTE[2]}:t=fill,"
-        f"drawbox=x=0:y=ih*0.19+10*sin(t*1.5):w=iw:h=3:color={PALETTE[1]}@0.45:t=fill,"
-        f"drawbox=x=iw*0.08:y=ih*0.25:w=iw*0.84:h=ih*0.45:color=0x121822@0.92:t=fill,"
-        f"drawbox=x=iw*0.08:y=ih*0.25:w=iw*0.015:h=ih*0.45:color={PALETTE[2]}:t=fill,"
+        base_filters +
         f"drawtext=fontfile={font}:text='VASFRONT v4.1':fontcolor={PALETTE[1]}:fontsize={label_size}:x=(w-text_w)/2:y={label_y},"
         f"drawtext=fontfile={font}:text='AI-GENERÁLT NARRÁCIÓ | EU AI ACT 50. CIKK':fontcolor=white:fontsize={label_size // 2}:x=(w-text_w)/2:y={label_y}+{label_size + 12},"
         f"drawtext=fontfile={font}:textfile={title_file}:fontcolor={PALETTE[2]}:fontsize={title_size}:x=(w-text_w)/2:y={title_y}:line_spacing=16:borderw=2:bordercolor=0x0A0E14,"
         f"drawtext=fontfile={font}:text='{index + 1:02d} / {count:02d}':fontcolor={PALETTE[1]}:fontsize={label_size}:x=(w-text_w)/2:y={counter_y}"
     )
-    checked_run(
-        [
-            "ffmpeg",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-y",
+    command = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+    ]
+    if scene_source:
+        command.extend(["-loop", "1", "-framerate", str(FPS), *scene_source])
+    else:
+        command.extend([
             "-f",
             "lavfi",
             "-i",
             f"color=c={PALETTE[0]}:s={width}x{height}:r={FPS}:d={duration:.6f}",
-            "-vf",
-            filters,
-            "-frames:v",
-            str(frame_count),
-            "-an",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "20",
-            "-pix_fmt",
-            "yuv420p",
-            "-movflags",
-            "+faststart",
-            str(destination),
-        ]
-    )
+        ])
+    command.extend([
+        "-vf",
+        filters,
+        "-frames:v",
+        str(frame_count),
+        "-an",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "20",
+        "-pix_fmt",
+        "yuv420p",
+        "-movflags",
+        "+faststart",
+        str(destination),
+    ])
+    checked_run(command)
 
 
 def fit_audio(source: Path, destination: Path, duration: float) -> None:
@@ -241,6 +313,34 @@ def render_promo(name: str, spec: dict[str, object], output_dir: Path) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=f"{name}-") as temp:
         work_dir = Path(temp)
+        game_rts: Path | None = None
+        game_fps: Path | None = None
+        chrome = find_chromium()
+        assets_dir = Path.cwd() / "app" / "src" / "main" / "assets"
+        server: subprocess.Popen[bytes] | None = None
+        if chrome and assets_dir.is_dir():
+            server = subprocess.Popen(
+                [sys.executable, "-m", "http.server", "4173", "--bind", "127.0.0.1"],
+                cwd=assets_dir,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            for _ in range(20):
+                if server.poll() is not None:
+                    break
+                try:
+                    with urllib.request.urlopen(
+                        "http://127.0.0.1:4173/index.html", timeout=1
+                    ):
+                        break
+                except Exception:
+                    time.sleep(0.25)
+            game_rts = work_dir / "game-rts.png"
+            game_fps = work_dir / "game-fps.png"
+            if not capture_game_frame(server, chrome, game_rts, width, height, "rts"):
+                game_rts = None
+            if not capture_game_frame(server, chrome, game_fps, width, height, "fps"):
+                game_fps = None
         speech_files: list[Path] = []
         speech_durations: list[float] = []
         for index, (_, sentence) in enumerate(shots):
@@ -276,6 +376,7 @@ def render_promo(name: str, spec: dict[str, object], output_dir: Path) -> None:
                 width=width,
                 height=height,
                 frame_count=frame_count,
+                background=(game_fps if index % 3 == 2 else game_rts),
             )
             scene_audio.append(audio_path)
             scene_videos.append(video_path)
@@ -379,6 +480,12 @@ def render_promo(name: str, spec: dict[str, object], output_dir: Path) -> None:
             ]
         )
         print(f"Rendered {mp4_path} ({media_duration(mp4_path):.2f}s)")
+        if server is not None:
+            server.terminate()
+            try:
+                server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server.kill()
 
 
 def main() -> None:

@@ -60,7 +60,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends ffmpeg fonts-dejavu-core python3-venv
+          sudo apt-get install --yes --no-install-recommends ffmpeg fonts-dejavu-core python3-venv chromium
           python3 -m venv .venv
           .venv/bin/python -m pip install --disable-pip-version-check edge-tts
 
