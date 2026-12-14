@@ -335,13 +335,19 @@ def render_promo(name: str, spec: dict[str, object], output_dir: Path) -> None:
         srt_path = output_dir / f"{name}.srt"
         srt_path.write_text("\n".join(captions), encoding="utf-8")
         mp4_path = output_dir / f"{name}.mp4"
+        # FFmpeg maps SRT to ASS using a default PlayResY of 288.
+        style_scale = 288 / height
         styles = (
             "FontName=DejaVu Sans,"
-            f"FontSize={spec['subtitle_font_size']},"
+            f"FontSize={round(spec['subtitle_font_size'] * style_scale)},"
             "PrimaryColour=&H00FFFFFF&,OutlineColour=&H000000&,"
-            f"Outline=5,Shadow=1,Alignment=2,MarginV={spec['subtitle_margin']},Bold=1"
+            f"Outline=2,Shadow=1,Alignment=2,"
+            f"MarginV={round(spec['subtitle_margin'] * style_scale)},Bold=1"
         )
-        subtitle_filter = f"subtitles=filename='{srt_path}':force_style='{styles}'"
+        subtitle_filter = (
+            f"subtitles=filename='{srt_path}':original_size={width}x{height}:"
+            f"force_style='{styles}'"
+        )
         checked_run(
             [
                 "ffmpeg",
