@@ -1,0 +1,140 @@
+name: AIn Vasfront v4.1 Promo Factory (STAGE)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - sync_mesh/board.md
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ain-vasfront-factory-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  promo-stage:
+    name: Render and stage promo videos
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: DRY-RUN - check kill switch
+        id: dryrun
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            --header "Authorization: Bearer ${GH_TOKEN}" \
+            --header 'Accept: application/vnd.github+json' \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/contents/KILL_SWITCH.ON?ref=${GITHUB_SHA}")"
+          if [[ "${status}" == "200" ]]; then
+            echo "killed=true" >> "${GITHUB_OUTPUT}"
+            echo "KILL_SWITCH.ON is present; exiting successfully without rendering."
+            exit 0
+          elif [[ "${status}" == "404" ]]; then
+            echo "killed=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "Kill-switch check failed with HTTP ${status}." >&2
+            exit 1
+          fi
+
+      - name: Checkout repository
+        if: steps.dryrun.outputs.killed != 'true'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: DRY-RUN - verify zero-PII promo copy
+        if: steps.dryrun.outputs.killed != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/render_ain_vasfront.py --check-copy
+
+      - name: Install free TTS and FFmpeg
+        if: steps.dryrun.outputs.killed != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ffmpeg fonts-dejavu-core python3-venv
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --disable-pip-version-check edge-tts
+
+      - name: Render TikTok and YouTube promo videos
+        if: steps.dryrun.outputs.killed != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          .venv/bin/python .github/scripts/render_ain_vasfront.py --output-dir dist
+
+      - name: VERIFIER - validate MP4 streams and SRT files
+        if: steps.dryrun.outputs.killed != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=(
+            dist/vasfront-tiktok-9x16.mp4
+            dist/vasfront-tiktok-9x16.srt
+            dist/vasfront-youtube-16x9.mp4
+            dist/vasfront-youtube-16x9.srt
+          )
+          for file in "${files[@]}"; do
+            test -s "${file}" || { echo "Missing or empty output: ${file}" >&2; exit 1; }
+          done
+          for video in dist/vasfront-tiktok-9x16.mp4 dist/vasfront-youtube-16x9.mp4; do
+            video_stream="$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_type -of csv=p=0 "${video}")"
+            audio_stream="$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_type -of csv=p=0 "${video}")"
+            test "${video_stream}" = "video" || { echo "No video stream in ${video}" >&2; exit 1; }
+            test "${audio_stream}" = "audio" || { echo "No audio stream in ${video}" >&2; exit 1; }
+            dimensions="$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=x "${video}")"
+            duration="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "${video}")"
+            if [[ "${video}" == *tiktok* ]]; then
+              expected_dimensions="1080x1920"
+              minimum_duration=14.5
+              maximum_duration=15.5
+            else
+              expected_dimensions="1920x1080"
+              minimum_duration=44.5
+              maximum_duration=45.5
+            fi
+            test "${dimensions}" = "${expected_dimensions}" || { echo "Unexpected dimensions in ${video}: ${dimensions}" >&2; exit 1; }
+            awk -v duration="${duration}" -v minimum="${minimum_duration}" -v maximum="${maximum_duration}" \
+              'BEGIN { exit !(duration >= minimum && duration <= maximum) }' \
+              || { echo "Unexpected duration in ${video}: ${duration}s" >&2; exit 1; }
+          done
+          echo "Both MP4s have video/audio streams and all SRT files exist."
+
+      - name: Upload STAGE build artifact
+        if: steps.dryrun.outputs.killed != 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vasfront-v4.1-promo-stage-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            dist/vasfront-tiktok-9x16.mp4
+            dist/vasfront-tiktok-9x16.srt
+            dist/vasfront-youtube-16x9.mp4
+            dist/vasfront-youtube-16x9.srt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Create prerelease STAGE - never publish live
+        if: steps.dryrun.outputs.killed != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="vasfront-v4.1-promo-stage-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "${tag}" \
+            dist/vasfront-tiktok-9x16.mp4 \
+            dist/vasfront-tiktok-9x16.srt \
+            dist/vasfront-youtube-16x9.mp4 \
+            dist/vasfront-youtube-16x9.srt \
+            --target "${GITHUB_SHA}" \
+            --title "Vasfront v4.1 Promo STAGE (${GITHUB_RUN_NUMBER})" \
+            --notes "Automated staging preview only. AI-generated narration is labeled in the videos. This is a prerelease; no live publication." \
+            --prerelease
