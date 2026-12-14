@@ -262,6 +262,11 @@ async function bootVasfront() {
       activeSkin: progression.state.activeSkin
     })
   };
+
+  const promoMode = new URLSearchParams(window.location.search).get('promo');
+  if (promoMode === 'fps') {
+    window.setTimeout(() => window.__VASFRONT__.enterFpsOnFirstCombatUnit(), 1200);
+  }
 }
 
 if (document.readyState === 'loading') {
